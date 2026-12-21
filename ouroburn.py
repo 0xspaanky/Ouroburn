@@ -503,9 +503,19 @@ def render_statusline(data: dict, history: list, cfg: dict, paint: Paint, now: f
     if cfg.get("layout") == "compact":
         parts = [orb(worst, paint, now) + " " + paint.c(model, WHITE, bold=True)]
         for w in wins[:2]:
-            left = (" " + paint.c(fmt_dur(w.left), DIM)) if w.left is not None else ""
-            parts.append(paint.c(w.label, SOFT) + " " + bar(w, max(6, width // 2), paint) + " "
-                         + paint.c(fmt_pct(w.used), w.color, bold=True) + left + " " + verdict(w, paint))
+            seg = [paint.c(w.label, SOFT) + " " + bar(w, max(6, width // 2), paint) + " "
+                   + paint.c(fmt_pct(w.used), w.color, bold=True)]
+            if w.left is not None:
+                seg.append(paint.c(fmt_dur(w.left), DIM))
+            pt = pace_txt(w, paint)
+            if pt:
+                seg.append(pt)
+            if w.burn is not None:
+                # weekly burn reads better per day than per hour
+                seg.append(paint.c(f"{w.burn:.1f}%/h" if w.length <= 5 * 3600
+                                   else f"{w.burn * 24:.1f}%/d", SOFT))
+            seg.append(verdict(w, paint))
+            parts.append(" ".join(seg))
         if ctx_txt():
             parts.append(ctx_txt())
         return paint.c(" │ ", FAINT).join(parts)
