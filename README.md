@@ -7,10 +7,10 @@
 Claude subscriptions are now limited by a **weekly** quota on top of the 5‑hour one. Indicators that show only "5h used %" miss the limit that actually stops you on Thursday. OUROBURN keeps a local history of every reading Claude Code reports, so it can show how fast you are consuming and where that pace leads.
 
 ```
-● OUROBURN  Opus 5.5 Max 20x  ctx ▰▰▰▱▱▱▱▱ 37%  $4.18
-     5h ━━━━━━━━━━━╸──────  63%  ↺ 1h53m  █▃▅▅▁▃▂▂▃▁▁▁  3.6%/h  on pace  →83% ✓
-     7d ━━━━━━━━━━━━━━━╸──  84%  ↺ 2d 14h  ··▇▇▇█▃  +21 ahead  ▲ dry Tue 03:23
-7d·opus ━━━━━━━━━╸━───────  52%  ↺ 2d 14h  -11 under  →91% ✓
+◉ OUROBURN  Opus 5.5 Max 20x  ctx ▰▰▰▱▱▱▱▱ 37%  $4.18
+     5h ━━━━━━━━━━╸───────  61%  ↺ 1h54m  ▂██▁▁▅▁▆▁▁▂▁  3.2%/h  on pace  →79% ✓
+     7d ━━━━━━━━━━━━━━━╸──  84%  ↺ 2d 14h  ··▇▇▇█▃  +21% ahead  ▲ dry Tue 03:23
+7d·opus ━━━━━━━━━╸━───────  52%  ↺ 2d 14h  -11% under  →91% ✓
 ```
 
 | Element | Meaning |
@@ -19,7 +19,7 @@ Claude subscriptions are now limited by a **weekly** quota on top of the 5‑hou
 | `↺ 1h54m` | Time until the window resets |
 | `▃▅▃█▁▄` | 5h: consumption per 10 min over the last 2 h. 7d: consumption per day over the last 7 days. |
 | `10.8%/h` | Live burn rate (slope of the last 30 min) |
-| `+10 ahead` / `-11 under` / `on pace` | Used % minus elapsed % of the window |
+| `+10% ahead` / `-11% under` / `on pace` | Used % minus elapsed % of the window |
 | `→90% ✓` / `→116% ▲` | Projected usage at reset (live burn blended with the window average) |
 | `▲ dry Tue 03:15` | At the current burn you hit 100 % **before** the reset, and this is when |
 | `■ limit · back 14:42` | You are capped; this is when the window reopens |
@@ -106,7 +106,7 @@ python3 ouroburn.py doctor            # what OUROBURN currently sees
 
 | Key | Default | |
 |---|---|---|
-| `layout` | `rows` | `rows` (header + one row per window) or `compact` (one line) |
+| `layout` | `rows` | `rows` (header + one row per window, full detail) or `compact` (one line: bar, %, reset, pace; warns only when you're about to run dry) |
 | `bar_width` | `18` | |
 | `show_context` / `show_cost` / `show_spark` | `true` | |
 | `show_model_windows` | `true` | show `7d·opus` / `7d·sonnet` rows when Claude reports them |

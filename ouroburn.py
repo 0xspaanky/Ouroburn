@@ -472,8 +472,8 @@ def pace_txt(w: Win, paint: Paint) -> str:
     if abs(d) < 3:
         return paint.c("on pace", GREEN)
     if d > 0:
-        return paint.c(f"+{d:.0f} ahead", AMBER if d < 15 else RED)
-    return paint.c(f"{d:.0f} under", CYAN)
+        return paint.c(f"+{d:.0f}% ahead", AMBER if d < 15 else RED)
+    return paint.c(f"{d:.0f}% under", CYAN)
 
 
 def render_statusline(data: dict, history: list, cfg: dict, paint: Paint, now: float) -> str:
@@ -517,11 +517,9 @@ def render_statusline(data: dict, history: list, cfg: dict, paint: Paint, now: f
             pt = pace_txt(w, paint)
             if pt:
                 seg.append(pt)
-            if w.burn is not None:
-                # weekly burn reads better per day than per hour
-                seg.append(paint.c(f"{w.burn:.1f}%/h" if w.length <= 5 * 3600
-                                   else f"{w.burn * 24:.1f}%/d", SOFT))
-            seg.append(verdict(w, paint))
+            # no burn rate or projection here; only speak up when running out
+            if w.used >= 100 or w.dries_before_reset and (w.projected or 0) >= 100:
+                seg.append(verdict(w, paint))
             parts.append(" ".join(seg))
         if ctx_txt():
             parts.append(ctx_txt())
