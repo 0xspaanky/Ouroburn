@@ -169,6 +169,8 @@ def main():
         "limit.svg": (demo("--hot", "--compact"), "when you hit the limit"),
         "agents.svg": (demo("--agents", "--set", "gemini_daily_requests=1000"), "Claude Code + Codex + Gemini (rows)"),
         "status.svg": (demo("--status", "--weekly-only", "--set", "bar_width=12"), "ouroburn status · for tmux and shell prompts"),
+        "dashboard-keys.svg": (demo("--dashboard", "--keys", cols=100, lines=40),
+                               "ouroburn watch · API keys panel"),
         "dashboard-codex.svg": (demo("--dashboard", "--focus", "codex", cols=100, lines=30),
                                 "ouroburn watch --agent codex"),
         "bars.svg": (bar_matrix(), "bar_style: elapsed · marker · plain"),

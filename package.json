@@ -1,6 +1,6 @@
 {
   "name": "ouroburn",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Live quota meter for Claude Code, Codex CLI and Gemini CLI: weekly + 5-hour windows, pace, burn rate, run-dry warnings, and a live dashboard.",
   "keywords": [
     "claude",

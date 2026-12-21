@@ -17,6 +17,8 @@ OUROBURN - the quota that eats its own tail. Live Claude Code consumption HUD.
                          --watch --dashboard --focus codex|gemini
                          --set key=value
   * config      : print the active config (~/.ouroburn/config.json).
+  * sdk         : install Anthropic's Python SDK into ~/.ouroburn/sdk; only the
+                  dashboard's API-key panel needs it.
   * doctor      : show what OUROBURN sees.
 
 Also reads OpenAI Codex CLI and Google Gemini CLI session logs (no hooks needed).
@@ -31,9 +33,9 @@ import os
 import shutil
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 # --------------------------------------------------------------------------
 # paths & config
@@ -55,6 +57,10 @@ DEFAULT_CONFIG = {
     "plan": "auto",            # auto, or a label to show instead (e.g. "Max")
     "agents": "auto",          # other CLIs to show: auto | [] | ["codex", "gemini"]
     "gemini_daily_requests": 0,  # your Gemini daily request limit; 0 = just count
+    "keys_panel": "auto",      # API-key usage in the dashboard: auto (if an admin key is set) | true | false
+    "admin_key_file": "",      # file holding an Admin API key; or set OUROBURN_ADMIN_KEY
+    "keys_refresh_min": 15,    # how often the dashboard re-reads per-key usage
+    "keys_rows": 8,            # how many keys the panel lists
     "show_context": True,
     "show_cost": True,
     "show_spark": True,
@@ -701,6 +707,252 @@ def claude_snap(data: dict, mtime, history: list, now: float, plan_override: str
 
 
 # --------------------------------------------------------------------------
+# API keys: per-key usage for a Claude Console organization (Admin API)
+# --------------------------------------------------------------------------
+# Only the dashboard uses this. It needs Anthropic's Python SDK (`ouroburn sdk`)
+# and an Admin API key; the status line never touches it.
+
+def admin_key(cfg: dict):
+    k = os.environ.get("OUROBURN_ADMIN_KEY", "").strip()
+    if k:
+        return k
+    f = (cfg.get("admin_key_file") or "").strip()
+    if f:
+        try:
+            with open(os.path.expanduser(f), encoding="utf-8") as fh:
+                return fh.read().strip() or None
+        except OSError:
+            return None
+    return None
+
+
+def keys_enabled(cfg: dict) -> bool:
+    v = cfg.get("keys_panel", "auto")
+    if v in (False, "false", "off", 0):
+        return False
+    return bool(admin_key(cfg)) or v in (True, "true", "on")
+
+
+def sdk_dir() -> str:
+    return p("sdk")
+
+
+def import_sdk():
+    """The Anthropic SDK from this Python, or from Ouroburn's own venv (`ouroburn sdk`)."""
+    import glob
+    for sp in glob.glob(os.path.join(sdk_dir(), "lib", "python*", "site-packages")) + \
+            glob.glob(os.path.join(sdk_dir(), "Lib", "site-packages")):
+        if sp not in sys.path:
+            sys.path.insert(0, sp)   # ahead of the system's (often older) typing_extensions & co.
+    import anthropic
+    return anthropic
+
+
+def sdk_cmd():
+    """Create ~/.ouroburn/sdk and install the SDK there (system Python often refuses pip)."""
+    import subprocess
+    import venv
+    d = sdk_dir()
+    print(f"creating {d} …")
+    venv.EnvBuilder(with_pip=True, clear=False).create(d)
+    py = os.path.join(d, "Scripts" if os.name == "nt" else "bin", "python")
+    r = subprocess.run([py, "-m", "pip", "install", "--upgrade", "--quiet", "anthropic"])
+    if r.returncode:
+        print("pip failed; try:  pip install anthropic")
+        return
+    try:
+        a = import_sdk()
+        print(f"anthropic {a.__version__} ready for the dashboard's API-key panel")
+    except ImportError:
+        print("installed, but this Python can't load it (version mismatch?); try:  pip install anthropic")
+
+
+def _dt(v) -> float:
+    if hasattr(v, "timestamp"):
+        return v.timestamp()
+    return parse_ts(v) or 0.0
+
+
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def fetch_keys(cfg: dict, now: float) -> dict:
+    """Month, 7-day and today totals per API key: cost (USD) and tokens."""
+    anthropic = import_sdk()
+    client = anthropic.Anthropic(api_key=admin_key(cfg), timeout=60,
+                                 default_headers={"User-Agent": f"ouroburn/{VERSION}"})
+    an = client.beta.organization.analytics
+    today0 = (now // 86400) * 86400                       # UTC midnight
+    week0 = today0 - 6 * 86400                            # 7 days including today
+    d = datetime.fromtimestamp(now, timezone.utc)
+    month0 = datetime(d.year, d.month, 1, tzinfo=timezone.utc).timestamp()
+    start = min(month0, week0)
+
+    per, refreshed = {}, []
+
+    def slot(kid):
+        return per.setdefault(kid or "", {"month_c": 0.0, "week_c": 0.0, "today_c": 0.0,
+                                         "month_tok": 0, "today_tok": 0, "month_req": 0})
+
+    def spread(kid, ts, field_c=None, cents=0.0, tok=0, req=0, today=False):
+        e = slot(kid)
+        if today or ts >= month0:
+            e["month_c"] += cents
+            e["month_tok"] += tok
+            e["month_req"] += req
+        if today or ts >= week0:
+            e["week_c"] += cents
+        if today:
+            e["today_c"] += cents
+            e["today_tok"] += tok
+
+    # whole UTC days so far (daily buckets stop at midnight) ...
+    if start < today0:
+        rng = dict(starting_at=_iso(start), ending_at=_iso(today0), time_bucket_width="1d",
+                   group_by=["api_key_id"], limit=1000)
+        page = an.cost.list(**rng)
+        refreshed.append(page.data_refreshed_at)
+        for row in page:
+            spread(row.group.api_key_id, _dt(row.starting_at), cents=float(row.cost.amount or 0))
+        page = an.usage.list(**rng)
+        for row in page:
+            spread(row.group.api_key_id, _dt(row.starting_at),
+                   tok=int(row.usage.total_tokens or 0), req=int(row.usage.requests or 0))
+    # ... plus today so far (the range rounds down to the hour)
+    if now - today0 >= 3600:
+        rng = dict(starting_at=_iso(today0), ending_at=_iso(now), group_by=["api_key_id"], limit=1000)
+        page = an.cost.list(**rng)
+        refreshed.append(page.data_refreshed_at)
+        for row in page:
+            spread(row.group.api_key_id, now, cents=float(row.cost.amount or 0), today=True)
+        for row in an.usage.list(**rng):
+            spread(row.group.api_key_id, now, tok=int(row.usage.total_tokens or 0),
+                   req=int(row.usage.requests or 0), today=True)
+
+    names = {}
+    for k in client.beta.organization.api_keys.list(limit=100):
+        names[k.id] = (k.name, k.status)
+    keys = []
+    for kid, e in per.items():
+        name, status = names.get(kid, (None, None))
+        label = name or ("no key · Console/WIF" if not kid else kid[-8:])
+        keys.append(dict(e, id=kid, name=label, status=status))
+    keys.sort(key=lambda k: k["month_c"], reverse=True)
+    ref = [_dt(r) for r in refreshed if r]
+    return {"fetched_at": now, "refreshed_at": min(ref) if ref else None, "keys": keys, "error": None}
+
+
+def keys_error(e) -> str:
+    try:
+        a = import_sdk()
+    except ImportError:
+        return "Anthropic SDK missing: run `ouroburn sdk`"
+    if isinstance(e, a.AuthenticationError):
+        return "admin key rejected (401): check OUROBURN_ADMIN_KEY / admin_key_file"
+    if isinstance(e, a.PermissionDeniedError):
+        return "this key can't read usage (403): it must be an Admin API key (sk-ant-admin…)"
+    if isinstance(e, a.NotFoundError):
+        return "usage analytics not available to this organization (404)"
+    if isinstance(e, a.RateLimitError):
+        return "rate limited (429): will retry"
+    if isinstance(e, a.APIStatusError):
+        return f"API error {e.status_code}"
+    if isinstance(e, a.APIConnectionError):
+        return "can't reach api.anthropic.com"
+    return f"{type(e).__name__}: {e}"
+
+
+class KeysFeed:
+    """Background refresher for the dashboard; results cached in keys-cache.json."""
+
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.state = _read_json(p("keys-cache.json")) or {}
+        self.busy = False
+        self.tried = 0.0
+
+    def tick(self, now: float):
+        if self.busy or not keys_enabled(self.cfg):
+            return
+        fetched = self.state.get("fetched_at") or 0
+        stale = now - fetched > float(self.cfg.get("keys_refresh_min", 15)) * 60
+        if not stale or now - self.tried < 120:
+            return
+        import threading
+        self.busy, self.tried = True, now
+        threading.Thread(target=self._run, args=(now,), daemon=True).start()
+
+    def _run(self, now: float):
+        try:
+            if not admin_key(self.cfg):
+                raise RuntimeError("no admin key: set OUROBURN_ADMIN_KEY or admin_key_file")
+            st = fetch_keys(self.cfg, now)
+            self.state = st
+            os.makedirs(home_dir(), exist_ok=True)
+            tmp = p("keys-cache.json.tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(st, f)
+            os.replace(tmp, p("keys-cache.json"))
+        except ImportError:
+            self.state = dict(self.state, error="Anthropic SDK missing: run `ouroburn sdk`")
+        except Exception as e:  # keep the last good numbers, show what went wrong
+            self.state = dict(self.state, error=keys_error(e) if not isinstance(e, RuntimeError) else str(e))
+        finally:
+            self.busy = False
+
+
+def money(cents: float) -> str:
+    d = cents / 100
+    if d >= 1000:
+        return f"${d / 1000:.1f}k"
+    return f"${d:.2f}" if d < 100 else f"${d:.0f}"
+
+
+def render_keys_panel(state: dict, paint: Paint, cols: int, now: float, max_rows: int, busy: bool = False):
+    head = paint.c("API KEYS", VIOLET, bold=True)
+    keys = state.get("keys") or []
+    if state.get("refreshed_at"):
+        sub = f"  month to date, UTC · data as of {datetime.fromtimestamp(state['refreshed_at'], timezone.utc).strftime('%a %H:%M')} UTC"
+    elif keys:
+        sub = "  month to date, UTC"
+    else:
+        sub = "  per-key usage of your Console organization"
+    if busy:
+        sub += " · refreshing…"
+    out = [head + paint.c(sub, DIM)]
+    if state.get("error"):
+        out.append("  " + paint.c("! " + state["error"], AMBER))
+    if not keys:
+        if not state.get("error"):
+            out.append("  " + paint.c("fetching… (usage data lags 4–24 h behind real time)" if busy
+                                      else "no usage this month yet", DIM))
+        return out
+    total = sum(k["month_c"] for k in keys) or 1
+    name_w = max(8, min(22, max(len(k["name"]) for k in keys)))
+    bw = max(8, min(24, cols - name_w - 62))
+    out.append("  " + paint.c(f"{'key':<{name_w}}  {'share':<{bw}}  {'month':>8} {'7 days':>8} {'today':>8} {'tokens':>8} {'req':>7}", DIM))
+    for k in keys[:max_rows]:
+        share = k["month_c"] / total
+        n = share * bw
+        barh = paint.c("━" * int(n), grad(share)) + (paint.c("╸", grad(share)) if n - int(n) >= 0.5 else "") \
+            + paint.c("─" * (bw - int(n) - (1 if n - int(n) >= 0.5 else 0)), FAINT)
+        name = k["name"][:name_w]
+        col = SOFT if k.get("status") in (None, "active") else DIM
+        out.append("  " + paint.c(f"{name:<{name_w}}", col) + "  " + barh + "  "
+                   + paint.c(f"{money(k['month_c']):>8}", WHITE, bold=True)
+                   + paint.c(f" {money(k['week_c']):>8} {money(k['today_c']):>8}", SOFT)
+                   + paint.c(f" {fmt_tokens(k['month_tok']):>8} {k['month_req']:>7}", DIM))
+    if len(keys) > max_rows:
+        rest = keys[max_rows:]
+        out.append("  " + paint.c(f"+ {len(rest)} more keys · {money(sum(k['month_c'] for k in rest))}", DIM))
+    out.append("  " + paint.c(f"{'total':<{name_w}}  {'':<{bw}}  ", DIM)
+               + paint.c(f"{money(total if keys else 0):>8}", WHITE, bold=True)
+               + paint.c(f" {money(sum(k['week_c'] for k in keys)):>8} {money(sum(k['today_c'] for k in keys)):>8}", SOFT))
+    return out
+
+
+# --------------------------------------------------------------------------
 # analysis
 # --------------------------------------------------------------------------
 
@@ -1064,15 +1316,25 @@ def put(canvas, colors, x, y, text, color):
             colors[y][x + i] = color
 
 
+def main_pair(ws):
+    """(short, long) windows for the dashboard: five_hour / seven_day when present,
+    otherwise the shortest / longest. Per-model windows never take the main spot."""
+    if not ws:
+        return None, None
+    by = {w.key: w for w in ws}
+    general = [w for w in ws if not w.key.startswith("seven_day_")] or ws
+    long_w = by.get("seven_day") or max(general, key=lambda w: w.length)
+    short = by.get("five_hour") or min(general, key=lambda w: w.length)
+    return (short if short is not long_w else None), long_w
+
+
 def ouroboros(ws, paint: Paint, now: float):
     """Two ouroboros snakes: outer = longest window (the week), inner = shortest (5 hours)."""
     W, H = 31, 15
     canvas = [[" "] * W for _ in range(H)]
     colors = [[None] * W for _ in range(H)]
     cx, cy = W // 2, H // 2
-    by_len = sorted(ws, key=lambda w: w.length)
-    outer = by_len[-1] if by_len else None
-    inner = by_len[0] if len(by_len) > 1 and by_len[0].length < outer.length else None
+    inner, outer = main_pair(ws)
     if outer:
         snake(canvas, colors, cx, cy, 14, 7, outer.used / 100, outer.elapsed_frac,
               "●", grad, outer.color, now)
@@ -1136,7 +1398,8 @@ def stats_block(w: Win, paint: Paint, width: int):
 WAITING = {'claude': ['Waiting for Claude Code…', 'Samples arrive each time the status line refreshes', 'on a subscription (Pro / Max / Team) session.'], 'codex': ['Waiting for Codex…', 'Ouroburn reads the rate limits Codex writes to', '~/.codex/sessions after each reply.'], 'gemini': ['Waiting for Gemini CLI…', "Ouroburn counts today's requests from ~/.gemini/tmp.", 'Set gemini_daily_requests in config.json for a % bar.']}
 
 
-def render_dashboard(main: dict, others, paint: Paint, now: float) -> str:
+def render_dashboard(main: dict, others, paint: Paint, now: float, keys=None) -> str:
+    """`keys`: (state, max_rows, busy) for the API-key panel, or None to leave it out."""
     cols, rows = shutil.get_terminal_size((100, 40))
     history = main.get("history") or []
     ws = agent_wins(main, now) if main.get("windows") else []
@@ -1157,9 +1420,8 @@ def render_dashboard(main: dict, others, paint: Paint, now: float) -> str:
     rx = ouroboros(ws, paint, now)
     side = []
     bw = max(14, min(30, cols - 31 - 30))
-    by_len = sorted(ws, key=lambda w: w.length)
-    main_keys = [w.key for w in ([by_len[0], by_len[-1]] if len(by_len) > 1 else by_len)]
-    main_keys = list(dict.fromkeys(main_keys))
+    short_w, long_w = main_pair(ws)
+    main_keys = [w.key for w in (short_w, long_w) if w]
     for k in main_keys:
         side += stats_block(wins[k], paint, bw) + [""]
     for k, w in wins.items():
@@ -1185,7 +1447,7 @@ def render_dashboard(main: dict, others, paint: Paint, now: float) -> str:
         out.append(" " + left + "   " + (side[i] if i < len(side) else ""))
 
     # burn chart: the shortest window, 10-min buckets over 5 h
-    short = by_len[0] if by_len else None
+    short = short_w or long_w
     out.append(paint.c("─" * (cols - 1), FAINT))
     n = max(10, min(30, (cols - 12) // 2))
     step = 18000 / 30
@@ -1215,8 +1477,13 @@ def render_dashboard(main: dict, others, paint: Paint, now: float) -> str:
                    if i % 6 == 0 else "" for i in range(n))
     out.append("  " + paint.c(axis[: n * 2], DIM))
 
+    # API keys (Console organization), when configured
+    if keys is not None:
+        out.append(paint.c("─" * (cols - 1), FAINT))
+        state, max_rows, busy = keys
+        out += render_keys_panel(state, paint, cols, now, max_rows, busy)
+
     # heatmap: the longest window, by day x hour
-    long_w = by_len[-1] if by_len else None
     if rows - len(out) >= 11:
         out.append(paint.c("─" * (cols - 1), FAINT))
         what = "weekly-limit" if (long_w and long_w.length >= 6 * 86400) else (long_w.label if long_w else "usage")
@@ -1290,7 +1557,8 @@ def pick(snaps: dict, focus: str):
     return main, rest
 
 
-def watch(interval: float = 1.0, cfg: dict | None = None, focus: str = "claude", provider=None):
+def watch(interval: float = 1.0, cfg: dict | None = None, focus: str = "claude", provider=None,
+          keys_state: dict | None = None):
     global CONFIG_PLAN
     cfg = cfg or load_config()
     paint = Paint(cfg.get("color", "auto"))
@@ -1326,13 +1594,20 @@ def watch(interval: float = 1.0, cfg: dict | None = None, focus: str = "claude",
                 time.sleep(timeout)
                 return None
 
+    feed = None if keys_state is not None else (KeysFeed(cfg) if keys_enabled(cfg) else None)
     out.write("\x1b[?1049h\x1b[?25l")
     try:
         cache = {}
         while True:
             now = time.time()
             snaps = provider(now) if provider else live_snaps(cfg, now, cache)
-            frame = render_dashboard(*pick(snaps, focus), paint, now)
+            rows_k = int(cfg.get("keys_rows", 8))
+            if feed:
+                feed.tick(now)
+                keys = (feed.state, rows_k, feed.busy)
+            else:
+                keys = (keys_state, rows_k, False) if keys_state is not None else None
+            frame = render_dashboard(*pick(snaps, focus), paint, now, keys)
             out.write("\x1b[H" + frame.replace("\n", "\x1b[K\n") + "\x1b[K\x1b[J")
             out.flush()
             k = key_pressed(interval)
@@ -1485,9 +1760,20 @@ def demo_others(now: float, cfg: dict):
     return [codex, gemini]
 
 
+def demo_keys(now: float) -> dict:
+    """Synthetic per-key usage for the demo."""
+    rows = [("alice-research", 41250, 9800, 1210, 38.2e6, 4120), ("bob-backend", 18800, 6100, 950, 17.5e6, 2210),
+            ("ci-pipeline", 9420, 2300, 410, 12.1e6, 8030), ("sara-prototype", 5130, 5130, 0, 4.4e6, 610),
+            ("no key · Console/WIF", 980, 120, 0, 0.9e6, 75), ("old-intern", 310, 0, 0, 0.2e6, 22)]
+    keys = [{"id": f"apikey_{i}", "name": n, "status": "inactive" if n == "old-intern" else "active",
+             "month_c": m, "week_c": w, "today_c": t, "month_tok": int(tok), "today_tok": 0, "month_req": r}
+            for i, (n, m, w, t, tok, r) in enumerate(rows)]
+    return {"fetched_at": now - 300, "refreshed_at": now - 3 * 3600, "keys": keys, "error": None}
+
+
 def demo(args):
     """Synthetic data; ignores your config and account so output is the same for everyone.
-    Flags: --hot --weekly-only --agents --compact --status --watch --dashboard
+    Flags: --hot --weekly-only --agents --keys --compact --status --watch --dashboard
            --focus codex|gemini   --set key=value (repeatable)."""
     global CONFIG_PLAN
     now = time.time()
@@ -1514,11 +1800,13 @@ def demo(args):
     focus = args[args.index("--focus") + 1] if "--focus" in args and args.index("--focus") + 1 < len(args) else "claude"
     snaps = {"claude": dict(claude_snap(data, now - 5, hist, now, "Max"))}
     snaps.update({s["agent"]: s for s in others})
+    kstate = demo_keys(now) if "--keys" in args else None
     if "--watch" in args:
-        watch(cfg=cfg, focus=focus, provider=lambda t: snaps)
+        watch(cfg=cfg, focus=focus, provider=lambda t: snaps, keys_state=kstate)
         return
     if "--dashboard" in args:  # one static frame
-        print(render_dashboard(*pick(snaps, focus), paint, now))
+        print(render_dashboard(*pick(snaps, focus), paint, now,
+                               (kstate, int(cfg.get("keys_rows", 8)), False) if kstate else None))
         return
     if "--status" in args:
         print(render_status(list(snaps.values()), cfg, paint, now))
@@ -1547,6 +1835,11 @@ def doctor():
     print(f"codex  home={codex_home()}  sessions={'yes' if os.path.isdir(os.path.join(codex_home(), 'sessions')) else 'no'}")
     print(f"gemini home={gemini_home()}  chats={'yes' if os.path.isdir(os.path.join(gemini_home(), 'tmp')) else 'no'}")
     print(f"agents setting: {cfg.get('agents')!r} → tracking {enabled_agents(cfg) or 'none'}")
+    try:
+        sdk = f"anthropic {import_sdk().__version__}"
+    except ImportError:
+        sdk = "not installed (`ouroburn sdk`)"
+    print(f"api-key panel: {'on' if keys_enabled(cfg) else 'off'} · admin key {'set' if admin_key(cfg) else 'not set'} · SDK {sdk}")
     for a in enabled_agents(cfg):
         snap = agent_snapshot(a, cfg, now)
         print(f"  {a}: " + (json.dumps({k: list(v) for k, v in snap['windows'].items()}) + (f"  {snap['note']}" if snap.get('note') else "")
@@ -1632,6 +1925,8 @@ def main(argv):
             return demo(rest)
         if cmd == "config":
             return show_config()
+        if cmd == "sdk":
+            return sdk_cmd()
         if cmd == "doctor":
             return doctor()
         if cmd in ("-v", "--version", "version"):

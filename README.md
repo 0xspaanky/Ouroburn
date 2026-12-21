@@ -201,6 +201,41 @@ Run it in a second terminal or a split pane:
 
 ---
 
+## API keys: usage per person
+
+Gave API keys to other people from your Claude Console organization? The dashboard can show **how much each key spends**: this month, the last 7 days and today, in dollars and tokens, with each key's name and its share of the total.
+
+<img src="assets/dashboard-keys.svg" alt="API keys panel in the dashboard">
+
+It reads Anthropic's [Usage and Cost Analytics API](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api), which needs:
+
+- a **Claude Console organization** (platform.claude.com), not a claude.ai plan,
+- an **Admin API key** (`sk-ant-admin…`): an org admin creates one in the Console under **Settings → Admin keys**. Give Ouroburn its own key, with an expiry date.
+
+Setup, once:
+
+```bash
+ouroburn sdk                                   # installs Anthropic's Python SDK into ~/.ouroburn/sdk
+printf '%s' 'sk-ant-admin…' > ~/.ouroburn/admin.key && chmod 600 ~/.ouroburn/admin.key
+```
+
+and in `~/.ouroburn/config.json`:
+
+```json
+{ "admin_key_file": "~/.ouroburn/admin.key" }
+```
+
+(or `export OUROBURN_ADMIN_KEY=…` in the terminal that runs `watch`). Don't put the admin key in `ANTHROPIC_API_KEY`: Claude Code would pick it up.
+
+Good to know:
+
+- **Not real time.** Anthropic's usage data lands **within about 4 hours, sometimes up to 24**. The panel says how fresh it is ("data as of…") and re-reads every 15 minutes in the background.
+- **Days are UTC**, like Anthropic's billing.
+- Requests made without an API key (Console workbench, Claude Code signed in without a key, workload identity) show up as **"no key"**.
+- Only the dashboard uses this. The status line stays dependency-free and never calls the API.
+
+---
+
 ## Make it yours
 
 Settings live in `~/.ouroburn/config.json`, created on install. Changes apply on the next refresh; no restart needed. `python3 ~/.ouroburn/ouroburn.py config` prints the current values.
@@ -218,6 +253,9 @@ Settings live in `~/.ouroburn/config.json`, created on install. Changes apply on
 | `plan` | `"auto"` | or any label to display, e.g. `"Max"` |
 | `agents` | `"auto"` | other CLIs to show: `"auto"` (whatever is installed), `["codex"]`, `["codex", "gemini"]`, `[]` for none |
 | `gemini_daily_requests` | `0` | your Gemini daily request limit; `0` just counts requests and tokens |
+| `keys_panel` | `"auto"` | API‑key panel in the dashboard: `"auto"` (when an admin key is set), `true`, `false` |
+| `admin_key_file` | `""` | file holding your Admin API key (or set `OUROBURN_ADMIN_KEY`) |
+| `keys_refresh_min` / `keys_rows` | `15` / `8` | how often the panel re-reads, how many keys it lists |
 | `color` | `"auto"` | `"truecolor"`, `"256"`, `"none"`, `"tmux"` (also honours `NO_COLOR`) |
 | `sample_every_s` | `60` | min seconds between history rows when nothing changes |
 | `history_days` | `15` | how much history to keep |
@@ -263,6 +301,7 @@ Preview any combination without touching your config:
 ```bash
 python3 ouroburn.py demo --compact --set bar_style=marker --set 'compact_extras=["pace"]'
 python3 ouroburn.py demo --agents --compact      # with Codex and Gemini
+python3 ouroburn.py demo --dashboard --keys      # the API-key panel
 ```
 
 ---
@@ -287,6 +326,7 @@ Data only flows while Claude Code is running: Ouroburn measures, it does not pol
 | `ouroburn.py status [--agent X] [--plain\|--tmux]` | one line for every agent |
 | `ouroburn.py demo [flags]` | synthetic preview: `--compact --hot --weekly-only --agents --status --watch --dashboard --focus codex --set key=value` |
 | `ouroburn.py config` | print the active config |
+| `ouroburn.py sdk` | install Anthropic's Python SDK for the API‑key panel |
 | `ouroburn.py doctor` | what Ouroburn sees: settings, sample count, the raw `rate_limits`, Codex/Gemini detection |
 
 With `npm i -g ouroburn` every command is just `ouroburn <command>`; with `npx`, `npx ouroburn <command>`.
@@ -299,6 +339,7 @@ Set `OUROBURN_HOME` to keep state somewhere other than `~/.ouroburn`, `CLAUDE_CO
 - **Only a `7d` row.** That's normal: your account currently reports only the weekly window.
 - **Burn rate `0.0`, no sparkline.** Ouroburn needs a few readings with movement. Give it some prompts.
 - **Codex not showing.** It appears after your first Codex reply on a ChatGPT plan (that's when Codex writes its limits). Check `doctor`: it shows whether `~/.codex/sessions` was found.
+- **API‑key panel shows an error.** `401`: the admin key is wrong or expired. `403`: it's a regular key, not an Admin key. "SDK missing": run `ouroburn sdk`. `doctor` shows whether the key and SDK are found.
 - **Gemini shows counts but no bar.** Set `gemini_daily_requests`. Gemini doesn't publish a usage percentage.
 - **Odd glyphs.** Use a font with box‑drawing characters (Cascadia, JetBrains Mono, SF Mono, Fira Code…).
 - **Anything else.** Run `python3 ~/.ouroburn/ouroburn.py doctor`.
