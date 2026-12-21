@@ -8,14 +8,14 @@ Claude subscriptions are now limited by a **weekly** quota on top of the 5‑hou
 
 ```
 ● OUROBURN  Opus 5.5 Max 20x  ctx ▰▰▰▱▱▱▱▱ 37%  $4.18
-     5h ━━━━━━━━━━━┃╸─────  69%  ↺ 1h53m  ▂██▃▅▅▁▃▁▂▃▁  10.5%/h  +7 ahead  →98% ✓
-     7d ━━━━━━━━━━━┃━━━╸──  84%  ↺ 2d 14h  ··▇▇▇█▃  +21 ahead  ▲ dry Tue 03:21
-7d·opus ━━━━━━━━━╸─┃──────  52%  ↺ 2d 14h  -11 under  →91% ✓
+     5h ━━━━━━━━━━━╸──────  63%  ↺ 1h53m  █▃▅▅▁▃▂▂▃▁▁▁  3.6%/h  on pace  →83% ✓
+     7d ━━━━━━━━━━━━━━━╸──  84%  ↺ 2d 14h  ··▇▇▇█▃  +21 ahead  ▲ dry Tue 03:23
+7d·opus ━━━━━━━━━╸━───────  52%  ↺ 2d 14h  -11 under  →91% ✓
 ```
 
 | Element | Meaning |
 |---|---|
-| `━━━━┃━╸───` | Used % as a gradient bar. The white `┃` is the **pace tick**: how far you would be if you spread usage evenly across the window. Fill past the tick means you are burning ahead of budget. |
+| `━━━━━━━━━─────` | Usage measured against time. **Gradient** = quota used. **Red** = quota used *beyond* how much of the window has passed (overspend). **Dim violet** = time that passed without using quota (room left on the table). **Faint** `─` = time still ahead. All violet, no red: you're under pace. Red at the end: you're burning too fast. |
 | `↺ 1h54m` | Time until the window resets |
 | `▃▅▃█▁▄` | 5h: consumption per 10 min over the last 2 h. 7d: consumption per day over the last 7 days. |
 | `10.8%/h` | Live burn rate (slope of the last 30 min) |
@@ -30,33 +30,33 @@ Claude subscriptions are now limited by a **weekly** quota on top of the 5‑hou
 `python3 ~/.ouroburn/ouroburn.py watch` opens a full-screen instrument panel in a second terminal. Each quota window is an **ouroboros**, a snake that grows clockwise from its tail at 12 o'clock as you spend quota. Its head `◉` is where you are now, and `◇` is where linear pace would put you. When usage hits 100%, the head bites the tail. Scales ripple along the body while you watch. The outer snake is the weekly window and the inner one is the 5‑hour window. Below them are a 5‑hour burn chart and a 7‑day × 24‑hour heatmap of when you actually spend your weekly quota.
 
 ```
-● O U R O B U R N   the quota that eats its own tail          Opus 5.5 · Max 20x · Mon 13:04:53
+● O U R O B U R N   the quota that eats its own tail          Opus 5.5 · Max 20x · Mon 13:22:47
 ───────────────────────────────────────────────────────────────────────────────────────────────
            ·····∙•●●●●             5H WINDOW
-       ·····         ●●●●●         ━━━━━━━━━━━━━━━━━━┃━╸───────── 69%
-     ···                 ●●●       resets    14:58  (in 1h54m)
-    ◉∘      ····∙•▪▪▪      ●●      pace      62% elapsed  +7 ahead
-   ●●     ···       ▪▪▪     ●●     burn now  10.5%/h
-  ●●     ··           ▪▪     ●●    budget    16.23%/h to land at 100%
-  ●     ··     84%     ▪▪     ●    verdict   →98% ✓
+       ·····         ●●●●●         ━━━━━━━━━━━━━━━━━━━╸────────── 63%
+     ···                 ●●●       resets    15:16  (in 1h53m)
+    ◉∘      ····∙•▪▪▪      ●●      pace      62% elapsed  on pace
+   ●●     ···       ▪▪▪     ●●     burn now  3.6%/h
+  ●●     ··           ▪▪     ●●    budget    19.25%/h to land at 100%
+  ●     ··     84%     ▪▪     ●    verdict   →83% ✓
   ●     ·     WEEK      ▪     ●    
   ●     ··   CRITICAL  ▪▪     ●    7D WINDOW
-  ●●     ∘◉           ▪▪     ●●    ━━━━━━━━━━━━━━━━━━┃━━━━━━╸──── 84%
-   ●●     ▪▪◈       ▪▪▪     ●●     resets    Thu 03:28  (in 2d 14h)
+  ●●     ··           ▪▪     ●●    ━━━━━━━━━━━━━━━━━━━━━━━━━╸──── 84%
+   ●●     ·∘◉       ▪▪▪     ●●     resets    Thu 03:46  (in 2d 14h)
     ●●      ▪▪▪▪▪▪▪▪▪      ●●      pace      63% elapsed  +21 ahead
-     ●●●                 ●●●       burn now  1.15%/h · 28%/day
+     ●●●                 ●●●       burn now  1.17%/h · 28%/day
        ◈●●●●         ●●●●●         budget    0.26%/h to land at 100%
-           ●●●●●●●●●●●             verdict   ▲ dry Tue 03:21
+           ●●●●●●●●●●●             verdict   ▲ dry Tue 03:23
                                    
-                                   7d·opus   ━━━━━━━━━━━━━━━╸──┃─────────── 52%  →91% ✓
+                                   7d·opus   ━━━━━━━━━━━━━━━╸━━━─────────── 52%  →91% ✓
 ───────────────────────────────────────────────────────────────────────────────────────────────
 BURN  5-hour usage per 10 min · last 5h00m · peak 9.2%
-                              ██        ▂▂                    
-                              ██    ▇▇  ████                  
-                            ▃▃██▄▄  ██  ████  ▂▂▂▂            
-              ▃▃      ▇▇██▇▇██████▂▂██  ████▃▃████  ▂▂    ▃▃  
-   · · · · ·▅▅████▇▇▂▂████████████████▆▆██████████▃▃██▄▄▆▆██▃▃
-  08:04       09:04       10:04       11:04       12:04       
+                          ██        ▂▂                        
+                          ██    ▇▇  ████                      
+                        ▃▃██▄▄  ██  ████  ▂▂▂▂                
+          ▃▃      ▇▇▇▇▇▇██████▂▂██  ████▃▃████  ▂▂    ▃▃      
+   · · ·▅▅████▇▇▂▂████████████████▆▆██████████▃▃██▄▄▆▆██▃▃▃▃▃▃
+  08:22       09:22       10:22       11:22       12:22       
 ───────────────────────────────────────────────────────────────────────────────────────────────
 HEATMAP  weekly-limit consumption by hour · last 7 days
        0     3     6     9     12    15    18    21    
@@ -66,7 +66,7 @@ HEATMAP  weekly-limit consumption by hour · last 7 days
  Fri   · · · · · · · · · ▓▓░░██░░▒▒▒▒██▒▒▒▒▒▒▒▒▒▒▒▒▒▒░░   17.9%
  Sat   · · · · · · · · · ▒▒▒▒▓▓░░░░▒▒▒▒██▒▒▒▒░░▓▓▓▓▒▒░░   17.8%
  Sun   · · · · · · · · · ▒▒▓▓██▒▒▒▒▒▒████▓▓░░▒▒▒▒██░░▒▒   22.0%
- Mon ◂ · · · · · · · · · ▒▒████░░░░· · · · · · · · · ·     6.8%
+ Mon ◂ · · · · · · · · · ▒▒████░░░░· · · · · · · · · ·     6.9%
 ───────────────────────────────────────────────────────────────────────────────────────────────
  1268 samples · live · ◇ pace   ◉ head = used  ·  q quits
 ```

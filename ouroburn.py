@@ -110,6 +110,7 @@ WHITE = (241, 245, 249)
 DIM = (100, 108, 124)
 FAINT = (52, 57, 68)
 SOFT = (160, 168, 184)
+ELAPSED = (78, 70, 120)  # dim violet: time passed without using quota
 
 GRADIENT = [(0.0, CYAN), (0.45, VIOLET), (0.75, PINK), (1.0, RED)]
 
@@ -422,19 +423,25 @@ def order_keys(keys):
 # --------------------------------------------------------------------------
 
 def bar(w: Win, width: int, paint: Paint) -> str:
-    """Gradient bar with a pace tick (where linear usage would be now)."""
+    """Usage bar measured against time.
+
+    gradient ━  quota used, within what the elapsed time allows
+    red ━       quota used beyond where time is (overspend)
+    violet ━    time passed without using quota (unused room)
+    faint ─     time still ahead
+    """
     filled = w.used / 100 * width
-    tick = None
-    if w.pace_target is not None:
-        tick = min(width - 1, int(w.pace_target / 100 * width))
+    now_at = round(w.pace_target / 100 * width) if w.pace_target is not None else None
     cells = []
     for i in range(width):
-        if i == tick:
-            cells.append(paint.c("┃", WHITE, bold=True))
-        elif i < int(filled):
-            cells.append(paint.c("━", grad((i + 0.5) / width)))
-        elif i < filled:  # partial cell
-            cells.append(paint.c("╸", grad((i + 0.5) / width)))
+        if i < filled:
+            ch = "━" if i < int(filled) else "╸"   # last cell may be partial
+            if now_at is not None and i >= now_at:
+                cells.append(paint.c(ch, RED, bold=True))
+            else:
+                cells.append(paint.c(ch, grad((i + 0.5) / width)))
+        elif now_at is not None and i < now_at:
+            cells.append(paint.c("━", ELAPSED))
         else:
             cells.append(paint.c("─", FAINT))
     return "".join(cells)
