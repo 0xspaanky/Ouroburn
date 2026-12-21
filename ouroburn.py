@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-QUASAR - a live consumption reactor for Claude Code.
+OUROBURN - the quota that eats its own tail. Live Claude Code consumption HUD.
 
   * statusline  : Claude Code pipes its status JSON on stdin; we render a
                   multi-window quota HUD (5-hour + weekly + per-model weekly)
                   with pace markers, burn rate and projections.
-  * watch       : full-screen live dashboard (twin-ring reactor, burn chart,
+  * watch       : full-screen live dashboard (twin ouroboros snakes, burn chart,
                   weekly heatmap) fed by the samples the statusline records.
   * install     : point ~/.claude/settings.json at this script (backs up and
                   remembers your previous statusLine).
   * uninstall   : restore the previous statusLine.
   * demo        : render with synthetic data (never touches your real state).
-  * doctor      : show what QUASAR sees.
+  * doctor      : show what OUROBURN sees.
 
 Zero dependencies. Python 3.8+.
 """
@@ -32,7 +32,7 @@ VERSION = "0.1.0"
 # --------------------------------------------------------------------------
 
 def home_dir() -> str:
-    return os.environ.get("QUASAR_HOME") or os.path.join(os.path.expanduser("~"), ".quasar")
+    return os.environ.get("OUROBURN_HOME") or os.path.join(os.path.expanduser("~"), ".ouroburn")
 
 
 def p(*parts: str) -> str:
@@ -511,7 +511,7 @@ def render_statusline(data: dict, history: list, cfg: dict, paint: Paint, now: f
         return paint.c(" │ ", FAINT).join(parts)
 
     # rows layout
-    head = [orb(worst, paint, now) + " " + paint.c("QUASAR", VIOLET, bold=True),
+    head = [orb(worst, paint, now) + " " + paint.c("OUROBURN", VIOLET, bold=True),
             paint.c(model, WHITE, bold=True) + " " + paint.c(plan, DIM)]
     if ctx_txt():
         head.append(ctx_txt())
@@ -555,20 +555,46 @@ def render_statusline(data: dict, history: list, cfg: dict, paint: Paint, now: f
 # live dashboard
 # --------------------------------------------------------------------------
 
-def ring(canvas, colors, cx, cy, rx, ry, n, frac, pace, glyph_on, glyph_off, color_fn):
-    for i in range(n):
-        f = i / n
-        a = 2 * math.pi * f
-        x = int(round(cx + rx * math.sin(a)))
-        y = int(round(cy - ry * math.cos(a)))
+def ellipse_cells(cx, cy, rx, ry):
+    """Distinct cells along an ellipse, clockwise from 12 o'clock."""
+    cells, seen = [], set()
+    for i in range(600):
+        a = 2 * math.pi * i / 600
+        c = (int(round(cx + rx * math.sin(a))), int(round(cy - ry * math.cos(a))))
+        if c not in seen:
+            seen.add(c)
+            cells.append(c)
+    return cells
+
+
+def snake(canvas, colors, cx, cy, rx, ry, frac, pace, body, color_fn, head_color, now):
+    """The ouroboros: a snake that grows clockwise from its tail at 12 o'clock.
+    Its length is the share of the quota used; at 100 % the head bites the tail."""
+    cells = ellipse_cells(cx, cy, rx, ry)
+    n = len(cells)
+    length = max(0, min(n, int(round(frac * n))))
+    pace_i = min(n - 1, int(pace * n)) if pace is not None else None
+    for i, (x, y) in enumerate(cells):
         if not (0 <= y < len(canvas) and 0 <= x < len(canvas[0])):
             continue
-        if pace is not None and abs(f - pace) < 0.5 / n:
-            canvas[y][x], colors[y][x] = "◆", WHITE
-        elif f < frac:
-            canvas[y][x], colors[y][x] = glyph_on, color_fn(f)
+        if i < length:
+            if i == length - 1:
+                ch, col = "◉", head_color                      # head
+            elif i < 2:
+                ch, col = "∙•"[i], color_fn(i / n)             # tapering tail
+            else:
+                # scales ripple along the body towards the head
+                wave = 0.5 + 0.5 * math.sin(i * 0.55 - now * 5)
+                ch, col = body, lerp(color_fn(i / n), WHITE, 0.35 * wave)
+            if i == pace_i and i != length - 1:
+                ch, col = "◈", WHITE
+        elif i == pace_i:
+            ch, col = "◇", WHITE
+        elif i == length and 0 < length < n:
+            ch, col = "∘", lerp(FAINT, head_color, 0.5)         # next bite
         else:
-            canvas[y][x], colors[y][x] = glyph_off, FAINT
+            ch, col = "·", FAINT
+        canvas[y][x], colors[y][x] = ch, col
 
 
 def put(canvas, colors, x, y, text, color):
@@ -578,19 +604,19 @@ def put(canvas, colors, x, y, text, color):
             colors[y][x + i] = color
 
 
-def reactor(wins: dict, paint: Paint, now: float):
-    """Twin concentric dials: outer = weekly, inner = 5-hour."""
+def ouroboros(wins: dict, paint: Paint, now: float):
+    """Two ouroboros snakes: outer = weekly, inner = 5-hour."""
     W, H = 31, 15
     canvas = [[" "] * W for _ in range(H)]
     colors = [[None] * W for _ in range(H)]
     cx, cy = W // 2, H // 2
     wk, fh = wins.get("seven_day"), wins.get("five_hour")
     if wk:
-        ring(canvas, colors, cx, cy, 14, 7, 84, wk.used / 100,
-             wk.elapsed_frac, "●", "·", grad)
+        snake(canvas, colors, cx, cy, 14, 7, wk.used / 100, wk.elapsed_frac,
+              "●", grad, wk.color, now)
     if fh:
-        ring(canvas, colors, cx, cy, 8, 4, 48, fh.used / 100,
-             fh.elapsed_frac, "■", "·", lambda f: lerp(CYAN, PINK, f))
+        snake(canvas, colors, cx, cy, 8, 4, fh.used / 100, fh.elapsed_frac,
+              "▪", lambda f: lerp(CYAN, PINK, f), fh.color, now)
     main = wk or fh
     if main:
         pulse = 0.6 + 0.4 * (0.5 + 0.5 * math.sin(now * 2.2))
@@ -654,14 +680,14 @@ def render_dashboard(data: dict, history: list, paint: Paint, now: float, data_a
     worst = max((w.state for w in wins.values()), key=lambda s: STATE_RANK[s], default="idle")
 
     out = []
-    head = (orb(worst, paint, now) + " " + paint.c("Q U A S A R", VIOLET, bold=True)
-            + paint.c("   consumption reactor", DIM))
+    head = (orb(worst, paint, now) + " " + paint.c("O U R O B U R N", VIOLET, bold=True)
+            + paint.c("   the quota that eats its own tail", DIM))
     right = paint.c(f"{model} · {plan} · {datetime.now().strftime('%a %H:%M:%S')}", SOFT)
     out.append(pad(head, cols - vis_len(right) - 1) + right)
     out.append(paint.c("─" * (cols - 1), FAINT))
 
-    # reactor + stats side by side
-    rx = reactor(wins, paint, now)
+    # snakes + stats side by side
+    rx = ouroboros(wins, paint, now)
     side = []
     bw = max(14, min(30, cols - 31 - 30))
     for k in ("five_hour", "seven_day"):
@@ -745,7 +771,7 @@ def render_dashboard(data: dict, history: list, paint: Paint, now: float, data_a
     out.append(paint.c("─" * (cols - 1), FAINT))
     age = (f"last signal {fmt_dur(data_age)} ago" if data_age is not None and data_age >= 60
            else "live" if data_age is not None else "no signal yet")
-    foot = paint.c(f" {len(history)} samples · {age} · ", DIM) + paint.c("◆", WHITE) + paint.c(" = pace (where linear usage would be)  ·  q quits", DIM)
+    foot = paint.c(f" {len(history)} samples · {age} · ", DIM) + paint.c("◇", WHITE) + paint.c(" pace   ", DIM) + paint.c("◉", WHITE) + paint.c(" head = used  ·  q quits", DIM)
     out.append(foot)
     return "\n".join(o for o in out[: rows - 1])
 
@@ -830,7 +856,7 @@ def settings_path() -> str:
 
 def install():
     os.makedirs(home_dir(), exist_ok=True)
-    target = p("quasar.py")
+    target = p("ouroburn.py")
     src = os.path.abspath(__file__)
     if os.path.abspath(target) != src:
         shutil.copyfile(src, target)
@@ -846,23 +872,23 @@ def install():
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         shutil.copyfile(sp, p(f"settings.backup.{stamp}.json"))
     prev = settings.get("statusLine")
-    if prev and "quasar" not in json.dumps(prev):
+    if prev and "ouroburn" not in json.dumps(prev):
         with open(p("previous_statusline.json"), "w", encoding="utf-8") as f:
             json.dump(prev, f, indent=2)
 
     py = "py -3" if os.name == "nt" else "python3"
     settings["statusLine"] = {"type": "command", "command": f'{py} "{target}"', "padding": 0}
     os.makedirs(os.path.dirname(sp), exist_ok=True)
-    tmp = sp + ".quasar.tmp"
+    tmp = sp + ".ouroburn.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(settings, f, indent=2)
         f.write("\n")
     os.replace(tmp, sp)
-    print(f"QUASAR {VERSION} installed → {target}")
+    print(f"OUROBURN {VERSION} installed → {target}")
     print(f"statusLine set in {sp}")
-    if prev and "quasar" not in json.dumps(prev):
-        print("previous statusLine saved; `quasar.py uninstall` restores it")
-    print("live dashboard:  python3 ~/.quasar/quasar.py watch")
+    if prev and "ouroburn" not in json.dumps(prev):
+        print("previous statusLine saved; `ouroburn.py uninstall` restores it")
+    print("live dashboard:  python3 ~/.ouroburn/ouroburn.py watch")
 
 
 def uninstall():
@@ -879,7 +905,7 @@ def uninstall():
         settings["statusLine"] = prev
     else:
         settings.pop("statusLine", None)
-    tmp = sp + ".quasar.tmp"
+    tmp = sp + ".ouroburn.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(settings, f, indent=2)
         f.write("\n")
@@ -935,8 +961,8 @@ def demo(args):
     paint = Paint(cfg.get("color", "auto"))
     if "--watch" in args:
         import tempfile
-        d = tempfile.mkdtemp(prefix="quasar-demo-")
-        os.environ["QUASAR_HOME"] = d
+        d = tempfile.mkdtemp(prefix="ouroburn-demo-")
+        os.environ["OUROBURN_HOME"] = d
         with open(p("last.json"), "w", encoding="utf-8") as f:
             json.dump(data, f)
         with open(p("history.jsonl"), "w", encoding="utf-8") as f:
@@ -953,7 +979,7 @@ def demo(args):
 
 def doctor():
     data, mtime = load_last()
-    print(f"QUASAR {VERSION}  home={home_dir()}")
+    print(f"OUROBURN {VERSION}  home={home_dir()}")
     print(f"settings: {settings_path()}")
     try:
         with open(settings_path(), encoding="utf-8") as f:
@@ -1002,7 +1028,7 @@ def statusline_main():
     except Exception:
         # a status line must never crash the host
         model = (data.get("model") or {}).get("display_name", "")
-        sys.stdout.write(f"◉ QUASAR {model}")
+        sys.stdout.write(f"◉ OUROBURN {model}")
 
 
 def main(argv):
