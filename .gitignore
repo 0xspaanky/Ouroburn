@@ -1,3 +1,5 @@
 __pycache__/
 *.pyc
 .demo-home/
+node_modules/
+*.tgz

@@ -4,6 +4,8 @@
   "bar_width": 18,
   "compact_extras": [],
   "plan": "auto",
+  "agents": "auto",
+  "gemini_daily_requests": 0,
   "show_context": true,
   "show_cost": true,
   "show_spark": true,

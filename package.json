@@ -1,0 +1,37 @@
+{
+  "name": "ouroburn",
+  "version": "0.3.0",
+  "description": "Live quota meter for Claude Code, Codex CLI and Gemini CLI: weekly + 5-hour windows, pace, burn rate, run-dry warnings, and a live dashboard.",
+  "keywords": [
+    "claude",
+    "claude-code",
+    "statusline",
+    "codex",
+    "gemini-cli",
+    "quota",
+    "usage",
+    "rate-limit",
+    "cli"
+  ],
+  "license": "MIT",
+  "author": "0xspaanky",
+  "homepage": "https://github.com/0xspaanky/ouroburn#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/0xspaanky/ouroburn.git"
+  },
+  "bugs": {
+    "url": "https://github.com/0xspaanky/ouroburn/issues"
+  },
+  "bin": {
+    "ouroburn": "bin/ouroburn.js"
+  },
+  "files": [
+    "bin/",
+    "ouroburn.py",
+    "config.default.json"
+  ],
+  "engines": {
+    "node": ">=16"
+  }
+}

@@ -6,15 +6,20 @@ OUROBURN - the quota that eats its own tail. Live Claude Code consumption HUD.
                   multi-window quota HUD (5-hour + weekly + per-model weekly)
                   with pace, burn rate, projections and run-dry warnings.
   * watch       : full-screen live dashboard (twin ouroboros snakes, burn chart,
-                  weekly heatmap) fed by the samples the statusline records.
+                  weekly heatmap). `watch --agent codex|gemini` to focus another CLI.
+  * status      : one line for every agent, for tmux / shell prompts.
+                  flags: --agent NAME  --plain  --tmux
   * install     : point ~/.claude/settings.json at this script (backs up and
-                  remembers your previous statusLine).
+                  remembers your previous statusLine). `update` is an alias.
   * uninstall   : restore the previous statusLine.
   * demo        : render with synthetic data (never touches your real state).
-                  flags: --compact --hot --weekly-only --watch --dashboard
+                  flags: --compact --hot --weekly-only --agents --status
+                         --watch --dashboard --focus codex|gemini
                          --set key=value
   * config      : print the active config (~/.ouroburn/config.json).
   * doctor      : show what OUROBURN sees.
+
+Also reads OpenAI Codex CLI and Google Gemini CLI session logs (no hooks needed).
 
 Zero dependencies. Python 3.8+.
 """
@@ -26,9 +31,9 @@ import os
 import shutil
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 # --------------------------------------------------------------------------
 # paths & config
@@ -48,6 +53,8 @@ DEFAULT_CONFIG = {
     "bar_width": 18,
     "compact_extras": [],      # any of: pace, burn, projection
     "plan": "auto",            # auto, or a label to show instead (e.g. "Max")
+    "agents": "auto",          # other CLIs to show: auto | [] | ["codex", "gemini"]
+    "gemini_daily_requests": 0,  # your Gemini daily request limit; 0 = just count
     "show_context": True,
     "show_cost": True,
     "show_spark": True,
@@ -77,7 +84,7 @@ def load_config() -> dict:
 class Paint:
     def __init__(self, mode):
         mode = str(mode).lower()            # "256" and 256 both work
-        if mode not in ("truecolor", "256", "none"):
+        if mode not in ("truecolor", "256", "none", "tmux"):
             mode = "auto"
         if mode == "auto":
             if os.environ.get("NO_COLOR"):
@@ -90,17 +97,19 @@ class Paint:
         if self.mode == "none":
             return ""
         r, g, b = rgb
+        if self.mode == "tmux":
+            return f"#[fg=#{r:02x}{g:02x}{b:02x}]"
         if self.mode == "256":
             return f"\x1b[38;5;{16 + 36 * round(r / 255 * 5) + 6 * round(g / 255 * 5) + round(b / 255 * 5)}m"
         return f"\x1b[38;2;{r};{g};{b}m"
 
     @property
     def reset(self) -> str:
-        return "" if self.mode == "none" else "\x1b[0m"
+        return {"none": "", "tmux": "#[default]"}.get(self.mode, "\x1b[0m")
 
     @property
     def bold(self) -> str:
-        return "" if self.mode == "none" else "\x1b[1m"
+        return {"none": "", "tmux": "#[bold]"}.get(self.mode, "\x1b[1m")
 
     def c(self, text: str, rgb, bold: bool = False) -> str:
         if self.mode == "none":
@@ -167,6 +176,14 @@ def fmt_pct(v: float) -> str:
     return f"{v:.0f}%" if v >= 10 or v == 0 else f"{v:.1f}%"
 
 
+def fmt_tokens(n: float) -> str:
+    n = float(n or 0)
+    for unit, div in (("B", 1e9), ("M", 1e6), ("k", 1e3)):
+        if n >= div:
+            return f"{n / div:.1f}{unit}"
+    return f"{n:.0f}"
+
+
 SPARK = "▁▂▃▄▅▆▇█"
 
 
@@ -189,12 +206,13 @@ def spark(values, paint: Paint, color_by_level=True) -> str:
 # input parsing
 # --------------------------------------------------------------------------
 
-WINDOW_LEN = {"five_hour": 5 * 3600}
+WINDOW_LEN = {"five_hour": 5 * 3600, "daily": 86400}
 WINDOW_LABEL = {
     "five_hour": "5h",
     "seven_day": "7d",
     "seven_day_opus": "7d·opus",
     "seven_day_sonnet": "7d·sonnet",
+    "daily": "day",
 }
 
 
@@ -274,10 +292,14 @@ def detect_plan(data: dict, override: str = "auto") -> str:
 # history
 # --------------------------------------------------------------------------
 
-def read_history() -> list:
+def hist_file(agent: str = "claude") -> str:
+    return p("history.jsonl" if agent == "claude" else f"history-{agent}.jsonl")
+
+
+def read_history(agent: str = "claude") -> list:
     rows = []
     try:
-        with open(p("history.jsonl"), encoding="utf-8") as f:
+        with open(hist_file(agent), encoding="utf-8") as f:
             for line in f:
                 try:
                     rows.append(json.loads(line))
@@ -288,12 +310,12 @@ def read_history() -> list:
     return rows
 
 
-def record_sample(data: dict, windows: dict, history: list, cfg: dict, now: float) -> list:
+def record_sample(windows: dict, history: list, cfg: dict, now: float,
+                  agent: str = "claude", ctx=None) -> list:
     """Append a sample if enough time passed or any window moved. Returns history incl. new row."""
     if not windows:
         return history
     row = {"t": round(now), "w": {k: [round(u, 2), round(r) if r else None] for k, (u, r) in windows.items()}}
-    ctx = (data.get("context_window") or {}).get("used_percentage")
     if ctx is not None:
         row["ctx"] = ctx
     last = history[-1] if history else None
@@ -301,20 +323,21 @@ def record_sample(data: dict, windows: dict, history: list, cfg: dict, now: floa
         moved = any((last.get("w", {}).get(k) or [None])[0] != v[0] for k, v in row["w"].items())
         if not moved and now - last.get("t", 0) < cfg["sample_every_s"]:
             return history
+    path = hist_file(agent)
     try:
         os.makedirs(home_dir(), exist_ok=True)
-        with open(p("history.jsonl"), "a", encoding="utf-8") as f:
+        with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(row, separators=(",", ":")) + "\n")
         history = history + [row]
         # occasional compaction
         cutoff = now - cfg["history_days"] * 86400
         if history and history[0].get("t", now) < cutoff - 86400:
             history = [r for r in history if r.get("t", 0) >= cutoff]
-            tmp = p("history.jsonl.tmp")
+            tmp = path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 for r in history:
                     f.write(json.dumps(r, separators=(",", ":")) + "\n")
-            os.replace(tmp, p("history.jsonl"))
+            os.replace(tmp, path)
     except OSError:
         pass
     return history
@@ -355,18 +378,311 @@ def bucket(dl, start: float, step: float, n: int):
 
 
 # --------------------------------------------------------------------------
+# other CLIs: OpenAI Codex and Google Gemini
+# --------------------------------------------------------------------------
+# Neither CLI can run a custom status-line command, so Ouroburn reads the
+# session logs they already write. Nothing is installed into them.
+
+def codex_home() -> str:
+    return os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
+
+
+def gemini_home() -> str:
+    return os.environ.get("OUROBURN_GEMINI_DIR") or os.path.join(os.path.expanduser("~"), ".gemini")
+
+
+def roll(windows: dict, now: float) -> dict:
+    """A window whose reset time has passed is back to 0 %."""
+    return {k: ((0.0, None) if r and r <= now else (u, r)) for k, (u, r) in windows.items()}
+
+
+def _tail_lines(path: str, max_bytes: int = 512 * 1024):
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - max_bytes))
+            chunk = f.read()
+    except OSError:
+        return []
+    lines = chunk.decode("utf-8", "replace").splitlines()
+    return lines[1:] if size > max_bytes and lines else lines   # first line may be cut
+
+
+def _codex_files(now: float):
+    """Rollout files of the last ~9 days, newest first (sessions/YYYY/MM/DD/*.jsonl)."""
+    base = os.path.join(codex_home(), "sessions")
+    if not os.path.isdir(base):
+        return []
+    found = set()
+    for back in range(-1, 9):
+        d = datetime.fromtimestamp(now - back * 86400)
+        day = os.path.join(base, d.strftime("%Y"), d.strftime("%m"), d.strftime("%d"))
+        try:
+            for name in os.listdir(day):
+                if name.endswith(".jsonl"):
+                    full = os.path.join(day, name)
+                    found.add((os.path.getmtime(full), full))
+        except OSError:
+            pass
+    return [f for _, f in sorted(found, reverse=True)]
+
+
+def _codex_key(minutes):
+    if not minutes:
+        return None
+    m = int(minutes)
+    if abs(m - 300) <= 30:
+        return "five_hour"
+    if abs(m - 10080) <= 120:
+        return "seven_day"
+    if m % 1440 == 0:
+        return f"{m // 1440}d"
+    if m % 60 == 0:
+        return f"{m // 60}h"
+    return f"{m}m"
+
+
+def codex_snapshot(now: float):
+    """Last rate-limit reading Codex wrote: event_msg / token_count / rate_limits."""
+    for path in _codex_files(now)[:6]:
+        rl = model = None
+        info, ev_ts = {}, None
+        for line in reversed(_tail_lines(path)):
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            pl = obj.get("payload") if isinstance(obj.get("payload"), dict) else \
+                obj.get("msg") if isinstance(obj.get("msg"), dict) else obj
+            typ = pl.get("type") or obj.get("type")      # turn_context keeps its type outside payload
+            if typ == "token_count" and rl is None and isinstance(pl.get("rate_limits"), dict):
+                rl = pl["rate_limits"]
+                info = pl.get("info") or {}
+                ev_ts = parse_ts(obj.get("timestamp")) or os.path.getmtime(path)
+            elif "turn_context" in (typ, obj.get("type")) and model is None and pl.get("model"):
+                model = pl["model"]
+            if rl is not None and model is not None:
+                break
+        if rl is None:
+            continue
+        windows, lengths = {}, {}
+        for slot in ("primary", "secondary"):
+            w = rl.get(slot)
+            if not isinstance(w, dict) or w.get("used_percent") is None:
+                continue
+            key = _codex_key(w.get("window_minutes")) or slot
+            reset = parse_ts(w.get("resets_at"))
+            if reset is None and w.get("resets_in_seconds") is not None:
+                reset = ev_ts + float(w["resets_in_seconds"])
+            windows[key] = (float(w["used_percent"]), reset)
+            if w.get("window_minutes"):
+                lengths[key] = int(w["window_minutes"]) * 60
+        if not windows:
+            continue
+        ctx = None
+        last = info.get("last_token_usage") or {}
+        if info.get("model_context_window") and last.get("input_tokens") is not None:
+            ctx = min(100.0, last["input_tokens"] / info["model_context_window"] * 100)
+        plan = rl.get("plan_type")
+        return {"agent": "codex", "model": model, "plan": plan.title() if isinstance(plan, str) else None,
+                "windows": windows, "lengths": lengths, "updated": ev_ts, "ctx": ctx, "note": None}
+    return None
+
+
+def pacific_day(now: float):
+    """Gemini quotas reset at midnight Pacific time: (start, end) of today there."""
+    try:
+        from zoneinfo import ZoneInfo
+        dt = datetime.fromtimestamp(now, ZoneInfo("America/Los_Angeles"))
+        start = dt.replace(hour=0, minute=0, second=0, microsecond=0)
+        return start.timestamp(), (start + timedelta(days=1)).timestamp()
+    except Exception:   # no tz database: assume UTC-8
+        off = -8 * 3600
+        day0 = ((now + off) // 86400) * 86400 - off
+        return day0, day0 + 86400
+
+
+def _gemini_files(now: float, max_age: float):
+    base = os.path.join(gemini_home(), "tmp")
+    out = []
+    try:
+        projects = os.listdir(base)
+    except OSError:
+        return []
+    for proj in projects:
+        chats = os.path.join(base, proj, "chats")
+        try:
+            names = os.listdir(chats)
+        except OSError:
+            continue
+        for n in names:
+            if n.endswith((".json", ".jsonl")):
+                full = os.path.join(chats, n)
+                try:
+                    if os.path.getmtime(full) >= now - max_age:
+                        out.append(full)
+                except OSError:
+                    pass
+    return out
+
+
+def _gemini_records(path: str):
+    """Message records from a chat file: one JSON document, or JSON lines."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return []
+    try:
+        docs = [json.loads(text)]
+    except ValueError:
+        docs = []
+        for line in text.splitlines():
+            try:
+                docs.append(json.loads(line))
+            except ValueError:
+                pass
+    recs = []
+    for d in docs:
+        if isinstance(d, dict) and isinstance(d.get("messages"), list):
+            recs.extend(m for m in d["messages"] if isinstance(m, dict))
+        elif isinstance(d, list):
+            recs.extend(m for m in d if isinstance(m, dict))
+        elif isinstance(d, dict):
+            recs.append(d)
+    return recs
+
+
+def gemini_snapshot(now: float, cfg: dict):
+    """Requests and tokens since midnight Pacific. A % only if you set your daily limit."""
+    files = _gemini_files(now, 2 * 86400)
+    if not files:
+        return None
+    day0, day1 = pacific_day(now)
+    req, tok, model, last_ts = 0, 0.0, None, 0.0
+    for path in files:
+        mt = os.path.getmtime(path)
+        for r in _gemini_records(path):
+            t = r.get("tokens")
+            if not isinstance(t, dict):
+                continue
+            ts = parse_ts(r.get("timestamp")) or mt
+            if ts >= day0:
+                req += 1
+                total = t.get("total")
+                if total is None:
+                    total = sum(float(t.get(k) or 0) for k in ("input", "output", "thoughts", "tool"))
+                tok += float(total or 0)
+            if ts >= last_ts:
+                last_ts, model = ts, r.get("model") or model
+    if not last_ts:
+        return None
+    windows, lengths = {}, {}
+    limit = float(cfg.get("gemini_daily_requests") or 0)
+    if limit > 0:
+        windows["daily"] = (min(100.0, req / limit * 100), day1)
+        lengths["daily"] = 86400
+    return {"agent": "gemini", "model": model, "plan": None, "windows": windows, "lengths": lengths,
+            "updated": last_ts, "ctx": None, "note": f"{req} req · {fmt_tokens(tok)} tok today",
+            "requests": req}
+
+
+def _read_json(path: str):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def agent_snapshot(agent: str, cfg: dict, now: float):
+    """Cached by the files' size and mtime, so the status line stays fast."""
+    try:
+        if agent == "codex":
+            files, extra = _codex_files(now)[:6], None
+        else:
+            files, extra = _gemini_files(now, 2 * 86400), [pacific_day(now)[0], cfg.get("gemini_daily_requests")]
+        if not files:
+            return None
+        sig = [[f, os.path.getmtime(f), os.path.getsize(f)] for f in sorted(files)] + [extra]
+        cache = _read_json(p("agents-cache.json")) or {}
+        ent = cache.get(agent) or {}
+        if ent.get("sig") == sig:
+            snap = ent.get("snap")
+        else:
+            snap = codex_snapshot(now) if agent == "codex" else gemini_snapshot(now, cfg)
+            cache[agent] = {"sig": sig, "snap": snap}
+            os.makedirs(home_dir(), exist_ok=True)
+            tmp = p("agents-cache.json.tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(cache, f)
+            os.replace(tmp, p("agents-cache.json"))
+        if not snap:
+            return None
+        snap["windows"] = roll({k: tuple(v) for k, v in snap["windows"].items()}, now)
+        return snap
+    except Exception:
+        return None
+
+
+def enabled_agents(cfg: dict):
+    a = cfg.get("agents", "auto")
+    if a == "auto":
+        out = []
+        if os.path.isdir(os.path.join(codex_home(), "sessions")):
+            out.append("codex")
+        if os.path.isdir(os.path.join(gemini_home(), "tmp")):
+            out.append("gemini")
+        return out
+    return [x for x in (a if isinstance(a, list) else []) if x in ("codex", "gemini")]
+
+
+def worth_showing(snap: dict, now: float) -> bool:
+    """Keep the status line quiet about CLIs you haven't touched lately."""
+    if snap["agent"] == "gemini":
+        return snap.get("requests", 0) > 0
+    recent = now - (snap.get("updated") or 0) < 86400
+    return recent or any(u > 0 for u, _ in snap["windows"].values())
+
+
+def other_agents(cfg: dict, now: float, only_active: bool = True):
+    """Snapshots of Codex / Gemini with their sample history (recording a new sample)."""
+    out = []
+    for a in enabled_agents(cfg):
+        snap = agent_snapshot(a, cfg, now)
+        if not snap or (only_active and not worth_showing(snap, now)):
+            continue
+        hist = read_history(a)
+        snap["history"] = record_sample(snap["windows"], hist, cfg, now, a, snap.get("ctx"))
+        out.append(snap)
+    return out
+
+
+def claude_snap(data: dict, mtime, history: list, now: float, plan_override: str = "auto") -> dict:
+    m = data.get("model") or {}
+    return {"agent": "claude", "model": m.get("display_name") or m.get("id"),
+            "plan": detect_plan(data, plan_override) if data else None,
+            "windows": roll(extract_windows(data), now), "lengths": {}, "history": history,
+            "updated": mtime, "ctx": (data.get("context_window") or {}).get("used_percentage"), "note": None}
+
+
+# --------------------------------------------------------------------------
 # analysis
 # --------------------------------------------------------------------------
 
 class Win:
     """Analysis of one rate-limit window."""
 
-    def __init__(self, key: str, used: float, resets_at: float | None, history: list, now: float):
+    def __init__(self, key: str, used: float, resets_at: float | None, history: list, now: float,
+                 length: int | None = None):
         self.key = key
         self.label = WINDOW_LABEL.get(key, key.replace("_", " "))
         self.used = used
         self.resets_at = resets_at
-        self.length = window_len(key, resets_at, now)
+        self.length = length or window_len(key, resets_at, now)
         self.left = max(0.0, resets_at - now) if resets_at else None
         self.elapsed = (self.length - self.left) if self.left is not None else None
         self.elapsed_frac = (self.elapsed / self.length) if self.elapsed is not None else None
@@ -509,13 +825,74 @@ def pace_txt(w: Win, paint: Paint) -> str:
     return paint.c(f"{d:.0f}% under", CYAN)
 
 
-def render_statusline(data: dict, history: list, cfg: dict, paint: Paint, now: float) -> str:
+def agent_wins(snap: dict, now: float):
+    lengths = snap.get("lengths") or {}
+    return [Win(k, *snap["windows"][k], snap.get("history") or [], now, lengths.get(k))
+            for k in order_keys(snap["windows"])]
+
+
+def burn_txt(w: Win, paint: Paint) -> str:
+    # up to a day reads best per hour; the week per day
+    return paint.c(f"{w.burn:.1f}%/h" if w.length <= 86400 else f"{w.burn * 24:.1f}%/d", SOFT)
+
+
+def compact_cells(w: Win, label: str, cfg: dict, paint: Paint, width: int):
+    seg = [paint.c(label, SOFT) + " " + bar(w, max(6, width // 2), paint) + " "
+           + paint.c(fmt_pct(w.used), w.color, bold=True)]
+    extras = cfg.get("compact_extras") or []
+    if "pace" in extras and pace_txt(w, paint):
+        seg.append(pace_txt(w, paint))
+    if "burn" in extras and w.burn is not None:
+        seg.append(burn_txt(w, paint))
+    if "projection" in extras:
+        seg.append(verdict(w, paint))
+    elif w.used >= LIMIT:
+        seg.append(paint.c("■ limit", RED, bold=True))   # reset time is in the next cell
+    elif w.dries_before_reset and (w.projected or 0) >= 100:
+        seg.append(verdict(w, paint))   # always warn when running out
+    cells = [" ".join(seg)]
+    if w.left is not None:
+        cells.append(paint.c("↺ " + fmt_dur(w.left), DIM))  # reset countdown, own cell
+    return cells
+
+
+def row_line(w: Win, label: str, label_w: int, history: list, cfg: dict, paint: Paint,
+             width: int, now: float, sep: str) -> str:
+    seg = [paint.c(label.rjust(label_w), SOFT, bold=True) + " " + bar(w, width, paint) + " "
+           + paint.c(fmt_pct(w.used).rjust(4), w.color, bold=True)]
+    if w.left is not None:
+        seg.append(paint.c("↺ " + fmt_dur(w.left), DIM))
+    if cfg.get("show_spark", True):
+        if w.length <= 5 * 3600:
+            sp = bucket(deltas(history, w.key), now - 7200, 600, 12)   # last 2 h, 10-min buckets
+            if any(sp):
+                seg.append(spark(sp, paint))
+            if w.burn is not None:
+                seg.append(burn_txt(w, paint))
+        elif w.length >= 6 * 86400:
+            start = (now // 86400 - 6) * 86400                          # last 7 days, per day
+            sp = bucket(deltas(history, w.key), start, 86400, 7)
+            if any(sp):
+                seg.append(spark(sp, paint))
+    pt = pace_txt(w, paint)
+    if pt:
+        seg.append(pt)
+    seg.append(verdict(w, paint))
+    return sep.join(seg)
+
+
+def worst_state(wins) -> str:
+    return max((w.state for w in wins), key=lambda s: STATE_RANK[s], default="idle")
+
+
+def render_statusline(data: dict, history: list, cfg: dict, paint: Paint, now: float, others=()) -> str:
     windows = extract_windows(data)
     wins = [Win(k, *windows[k], history, now) for k in order_keys(windows)]
     if not cfg.get("show_model_windows", True):
         wins = [w for w in wins if w.key in ("five_hour", "seven_day")]
+    other = [(s, agent_wins(s, now)) for s in others]
 
-    worst = max((w.state for w in wins), key=lambda s: STATE_RANK[s], default="idle")
+    worst = worst_state(wins + [w for _, ws in other for w in ws])
     model = (data.get("model") or {}).get("display_name") or (data.get("model") or {}).get("id") or "Claude"
     plan = detect_plan(data, cfg.get("plan", "auto"))
     width = int(cfg.get("bar_width", 18))
@@ -544,26 +921,14 @@ def render_statusline(data: dict, history: list, cfg: dict, paint: Paint, now: f
     if cfg.get("layout") == "compact":
         parts = [orb(worst, paint, now) + " " + paint.c(model, WHITE, bold=True)]
         for w in wins[:2]:
-            seg = [paint.c(w.label, SOFT) + " " + bar(w, max(6, width // 2), paint) + " "
-                   + paint.c(fmt_pct(w.used), w.color, bold=True)]
-            extras = cfg.get("compact_extras") or []
-            if "pace" in extras and pace_txt(w, paint):
-                seg.append(pace_txt(w, paint))
-            if "burn" in extras and w.burn is not None:
-                # weekly burn reads better per day than per hour
-                seg.append(paint.c(f"{w.burn:.1f}%/h" if w.length <= 5 * 3600
-                                   else f"{w.burn * 24:.1f}%/d", SOFT))
-            if "projection" in extras:
-                seg.append(verdict(w, paint))
-            elif w.used >= LIMIT:
-                seg.append(paint.c("■ limit", RED, bold=True))   # reset time is in the next cell
-            elif w.dries_before_reset and (w.projected or 0) >= 100:
-                seg.append(verdict(w, paint))   # always warn when running out
-            parts.append(" ".join(seg))
-            if w.left is not None:
-                parts.append(paint.c("↺ " + fmt_dur(w.left), DIM))  # reset countdown, own cell
+            parts += compact_cells(w, w.label, cfg, paint, width)
         if ctx_txt():
             parts.append(ctx_txt())
+        for snap, ws in other:
+            for w in ws[:2]:
+                parts += compact_cells(w, f"{snap['agent']} {w.label}", cfg, paint, width)
+            if not ws and snap.get("note"):
+                parts.append(paint.c(snap["agent"], SOFT) + " " + paint.c(snap["note"], DIM))
         return paint.c(" │ ", FAINT).join(parts)
 
     # rows layout
@@ -577,34 +942,42 @@ def render_statusline(data: dict, history: list, cfg: dict, paint: Paint, now: f
 
     if not wins:
         lines.append(paint.c("  no quota data yet · it appears after your first reply on a subscription plan", DIM))
-        return "\n".join(lines)
+        if not other:
+            return "\n".join(lines)
 
-    label_w = max(len(w.label) for w in wins)
+    labels = [w.label for w in wins] + [f"{s['agent']}·{w.label}" for s, ws in other for w in ws] \
+        + [s["agent"] for s, ws in other if not ws]
+    label_w = max(len(x) for x in labels)
     for w in wins:
-        seg = [paint.c(w.label.rjust(label_w), SOFT, bold=True) + " " + bar(w, width, paint) + " "
-               + paint.c(fmt_pct(w.used).rjust(4), w.color, bold=True)]
-        if w.left is not None:
-            seg.append(paint.c("↺ " + fmt_dur(w.left), DIM))
-        if cfg.get("show_spark", True):
-            if w.length <= 5 * 3600:
-                # last 2h in 10-minute buckets
-                sp = bucket(deltas(history, w.key), now - 7200, 600, 12)
-                if any(sp):
-                    seg.append(spark(sp, paint))
-                if w.burn is not None:
-                    seg.append(paint.c(f"{w.burn:.1f}%/h", SOFT))
-            elif w.key == "seven_day":
-                # last 7 days, per day
-                start = (now // 86400 - 6) * 86400
-                sp = bucket(deltas(history, w.key), start, 86400, 7)
-                if any(sp):
-                    seg.append(spark(sp, paint))
-        pt = pace_txt(w, paint)
-        if pt:
-            seg.append(pt)
-        seg.append(verdict(w, paint))
-        lines.append(sep.join(seg))
+        lines.append(row_line(w, w.label, label_w, history, cfg, paint, width, now, sep))
+    for snap, ws in other:
+        for w in ws:
+            lines.append(row_line(w, f"{snap['agent']}·{w.label}", label_w, snap.get("history") or [],
+                                  cfg, paint, width, now, sep))
+        if snap.get("note"):
+            note = paint.c(snap["note"], DIM)
+            if ws:
+                lines[-1] += sep + note
+            else:
+                lines.append(paint.c(snap["agent"].rjust(label_w), SOFT, bold=True) + " " + note)
     return "\n".join(lines)
+
+
+def render_status(snaps, cfg: dict, paint: Paint, now: float) -> str:
+    """`ouroburn status`: one compact line covering every agent."""
+    width = int(cfg.get("bar_width", 18))
+    set_bar_style(cfg.get("bar_style", "elapsed"))
+    parts, all_wins = [], []
+    for snap in snaps:
+        ws = agent_wins(snap, now)
+        all_wins += ws
+        for w in ws[:2]:
+            parts += compact_cells(w, f"{snap['agent']} {w.label}", cfg, paint, width)
+        if not ws and snap.get("note"):
+            parts.append(paint.c(snap["agent"], SOFT) + " " + paint.c(snap["note"], DIM))
+    if not parts:
+        return paint.c("ouroburn · no usage data yet", DIM)
+    return orb(worst_state(all_wins), paint, now) + " " + paint.c(" │ ", FAINT).join(parts)
 
 
 # --------------------------------------------------------------------------
@@ -660,26 +1033,28 @@ def put(canvas, colors, x, y, text, color):
             colors[y][x + i] = color
 
 
-def ouroboros(wins: dict, paint: Paint, now: float):
-    """Two ouroboros snakes: outer = weekly, inner = 5-hour."""
+def ouroboros(ws, paint: Paint, now: float):
+    """Two ouroboros snakes: outer = longest window (the week), inner = shortest (5 hours)."""
     W, H = 31, 15
     canvas = [[" "] * W for _ in range(H)]
     colors = [[None] * W for _ in range(H)]
     cx, cy = W // 2, H // 2
-    wk, fh = wins.get("seven_day"), wins.get("five_hour")
-    if wk:
-        snake(canvas, colors, cx, cy, 14, 7, wk.used / 100, wk.elapsed_frac,
-              "●", grad, wk.color, now)
-    if fh:
-        snake(canvas, colors, cx, cy, 8, 4, fh.used / 100, fh.elapsed_frac,
-              "▪", lambda f: lerp(CYAN, PINK, f), fh.color, now)
-    main = wk or fh
-    if main:
+    by_len = sorted(ws, key=lambda w: w.length)
+    outer = by_len[-1] if by_len else None
+    inner = by_len[0] if len(by_len) > 1 and by_len[0].length < outer.length else None
+    if outer:
+        snake(canvas, colors, cx, cy, 14, 7, outer.used / 100, outer.elapsed_frac,
+              "●", grad, outer.color, now)
+    if inner:
+        snake(canvas, colors, cx, cy, 8, 4, inner.used / 100, inner.elapsed_frac,
+              "▪", lambda f: lerp(CYAN, PINK, f), inner.color, now)
+    if outer:
         pulse = 0.6 + 0.4 * (0.5 + 0.5 * math.sin(now * 2.2))
-        core_col = lerp(FAINT, main.color, pulse)
-        put(canvas, colors, cx - 2, cy - 1, f"{main.used:>3.0f}%", core_col)
-        put(canvas, colors, cx - 2, cy, "WEEK" if wk else " 5H ", DIM)
-        put(canvas, colors, cx - 3, cy + 1, main.state.upper().center(6), main.color)
+        core_col = lerp(FAINT, outer.color, pulse)
+        name = "WEEK" if outer.length >= 6 * 86400 else outer.label.upper()[:4].center(4)
+        put(canvas, colors, cx - 2, cy - 1, f"{outer.used:>3.0f}%", core_col)
+        put(canvas, colors, cx - 2, cy, name, DIM)
+        put(canvas, colors, cx - 4, cy + 1, outer.state.upper().center(8), outer.color)
     out = []
     for y in range(H):
         row = []
@@ -718,7 +1093,7 @@ def stats_block(w: Win, paint: Paint, width: int):
     if w.pace_target is not None:
         kv("pace", paint.c(f"{w.pace_target:.0f}% elapsed  ", SOFT) + pace_txt(w, paint))
     if w.burn is not None:
-        unit = f"{w.burn:.1f}%/h" if w.length <= 5 * 3600 else f"{w.burn:.2f}%/h · {w.burn * 24:.0f}%/day"
+        unit = f"{w.burn:.1f}%/h" if w.length <= 86400 else f"{w.burn:.2f}%/h · {w.burn * 24:.0f}%/day"
         kv("burn now", paint.c(unit, SOFT))
     if w.left and w.used < LIMIT:
         budget = (100 - w.used) / (w.left / 3600)
@@ -727,48 +1102,67 @@ def stats_block(w: Win, paint: Paint, width: int):
     return lines
 
 
-def render_dashboard(data: dict, history: list, paint: Paint, now: float, data_age: float | None) -> str:
+WAITING = {'claude': ['Waiting for Claude Code…', 'Samples arrive each time the status line refreshes', 'on a subscription (Pro / Max / Team) session.'], 'codex': ['Waiting for Codex…', 'Ouroburn reads the rate limits Codex writes to', '~/.codex/sessions after each reply.'], 'gemini': ['Waiting for Gemini CLI…', "Ouroburn counts today's requests from ~/.gemini/tmp.", 'Set gemini_daily_requests in config.json for a % bar.']}
+
+
+def render_dashboard(main: dict, others, paint: Paint, now: float) -> str:
     cols, rows = shutil.get_terminal_size((100, 40))
-    windows = extract_windows(data)
-    wins = {k: Win(k, *windows[k], history, now) for k in order_keys(windows)}
-    model = (data.get("model") or {}).get("display_name") or "—"
-    plan = detect_plan(data, CONFIG_PLAN) if data else "—"
-    worst = max((w.state for w in wins.values()), key=lambda s: STATE_RANK[s], default="idle")
+    history = main.get("history") or []
+    ws = agent_wins(main, now) if main.get("windows") else []
+    wins = {w.key: w for w in ws}
+    other = [(s, agent_wins(s, now)) for s in others]
+    worst = worst_state(ws + [w for _, x in other for w in x])
+    data_age = (now - main["updated"]) if main.get("updated") else None
 
     out = []
     head = (orb(worst, paint, now) + " " + paint.c("O U R O B U R N", VIOLET, bold=True)
             + paint.c("   the quota that eats its own tail", DIM))
-    right = paint.c(f"{model} · {plan} · {datetime.now().strftime('%a %H:%M:%S')}", SOFT)
+    bits = [main["agent"], main.get("model") or "—"] + ([main["plan"]] if main.get("plan") else [])
+    right = paint.c(" · ".join(bits + [datetime.now().strftime("%a %H:%M:%S")]), SOFT)
     out.append(pad(head, cols - vis_len(right) - 1) + right)
     out.append(paint.c("─" * (cols - 1), FAINT))
 
     # snakes + stats side by side
-    rx = ouroboros(wins, paint, now)
+    rx = ouroboros(ws, paint, now)
     side = []
     bw = max(14, min(30, cols - 31 - 30))
-    for k in ("five_hour", "seven_day"):
-        if k in wins:
-            side += stats_block(wins[k], paint, bw) + [""]
+    by_len = sorted(ws, key=lambda w: w.length)
+    main_keys = [w.key for w in ([by_len[0], by_len[-1]] if len(by_len) > 1 else by_len)]
+    main_keys = list(dict.fromkeys(main_keys))
+    for k in main_keys:
+        side += stats_block(wins[k], paint, bw) + [""]
     for k, w in wins.items():
-        if k not in ("five_hour", "seven_day"):
+        if k not in main_keys:
             side.append(paint.c(f"{w.label:<10}", DIM) + bar(w, bw, paint) + " "
                         + paint.c(fmt_pct(w.used), w.color, bold=True) + "  " + verdict(w, paint))
-    if not wins:
-        side = [paint.c("Waiting for Claude Code…", SOFT),
-                paint.c("Samples arrive each time the status line refreshes", DIM),
-                paint.c("on a subscription (Pro / Max) session.", DIM)]
+    if main.get("note"):
+        side.append(paint.c(f"{'usage':<10}", DIM) + paint.c(main["note"], SOFT))
+    if not ws:
+        side = [paint.c(WAITING[main["agent"]][0], SOFT)] + [paint.c(x, DIM) for x in WAITING[main["agent"]][1:]] \
+            + ([""] + [paint.c(main["note"], SOFT)] if main.get("note") else [])
+    if other:
+        side += ["", paint.c("OTHER AGENTS", VIOLET, bold=True)]
+        for snap, x in other:
+            for w in x[:2]:
+                left = paint.c(f"  ↺ {fmt_dur(w.left)}", DIM) if w.left is not None else ""
+                side.append(paint.c(f"{snap['agent'] + ' ' + w.label:<10}", DIM) + bar(w, max(10, bw // 2), paint)
+                            + " " + paint.c(fmt_pct(w.used), w.color, bold=True) + left)
+            if snap.get("note") and not x:
+                side.append(paint.c(f"{snap['agent']:<10}", DIM) + paint.c(snap["note"], SOFT))
     for i in range(max(len(rx), len(side))):
         left = rx[i] if i < len(rx) else " " * 31
         out.append(" " + left + "   " + (side[i] if i < len(side) else ""))
 
-    # burn chart: last 5h, 10-min buckets
+    # burn chart: the shortest window, 10-min buckets over 5 h
+    short = by_len[0] if by_len else None
     out.append(paint.c("─" * (cols - 1), FAINT))
     n = max(10, min(30, (cols - 12) // 2))
     step = 18000 / 30
     start = now - n * step
-    b = bucket(deltas(history, "five_hour"), start, step, n)
+    b = bucket(deltas(history, short.key), start, step, n) if short else [0.0] * n
     top = max(b) if any(b) else 0
-    out.append(paint.c("BURN", VIOLET, bold=True) + paint.c(f"  5-hour usage per 10 min · last {fmt_dur(n * step)}"
+    label = short.label if short else "5h"
+    out.append(paint.c("BURN", VIOLET, bold=True) + paint.c(f"  {label} usage per 10 min · last {fmt_dur(n * step)}"
                                                             + (f" · peak {top:.1f}%" if top else ""), DIM))
     hgt = 5
     for lvl in range(hgt, 0, -1):
@@ -790,11 +1184,13 @@ def render_dashboard(data: dict, history: list, paint: Paint, now: float, data_a
                    if i % 6 == 0 else "" for i in range(n))
     out.append("  " + paint.c(axis[: n * 2], DIM))
 
-    # weekly heatmap
+    # heatmap: the longest window, by day x hour
+    long_w = by_len[-1] if by_len else None
     if rows - len(out) >= 11:
         out.append(paint.c("─" * (cols - 1), FAINT))
-        out.append(paint.c("HEATMAP", VIOLET, bold=True) + paint.c("  weekly-limit consumption by hour · last 7 days", DIM))
-        dl = [(t, d) for t, d in deltas(history, "seven_day") if t >= now - 7 * 86400]
+        what = "weekly-limit" if (long_w and long_w.length >= 6 * 86400) else (long_w.label if long_w else "usage")
+        out.append(paint.c("HEATMAP", VIOLET, bold=True) + paint.c(f"  {what} consumption by hour · last 7 days", DIM))
+        dl = [(t, d) for t, d in deltas(history, long_w.key) if t >= now - 7 * 86400] if long_w else []
         grid = {}
         for t, d in dl:
             dt = datetime.fromtimestamp(t)
@@ -827,7 +1223,8 @@ def render_dashboard(data: dict, history: list, paint: Paint, now: float, data_a
     out.append(paint.c("─" * (cols - 1), FAINT))
     age = (f"last signal {fmt_dur(data_age)} ago" if data_age is not None and data_age >= 60
            else "live" if data_age is not None else "no signal yet")
-    foot = paint.c(f" {len(history)} samples · {age} · ", DIM) + paint.c("◇", WHITE) + paint.c(" pace   ", DIM) + paint.c("◉", WHITE) + paint.c(" head = used  ·  q quits", DIM)
+    foot = (paint.c(f" {len(history)} samples · {age} · ", DIM) + paint.c("◇", WHITE) + paint.c(" pace   ", DIM)
+            + paint.c("◉", WHITE) + paint.c(" head = used  ·  q quits", DIM))
     out.append(foot)
     return "\n".join(o for o in out[: rows - 1])
 
@@ -841,7 +1238,28 @@ def load_last():
         return {}, None
 
 
-def watch(interval: float = 1.0, cfg: dict | None = None):
+def live_snaps(cfg: dict, now: float, cache: dict) -> dict:
+    """Every agent's current snapshot, keyed by name (Claude from the status line's last payload)."""
+    data, mtime = load_last()
+    try:
+        hm = os.stat(hist_file()).st_mtime
+    except OSError:
+        hm = None
+    if hm != cache.get("hm"):
+        cache["hist"], cache["hm"] = read_history(), hm
+    snaps = {"claude": claude_snap(data, mtime, cache.get("hist") or [], now, cfg.get("plan", "auto"))}
+    for s in other_agents(cfg, now, only_active=False):
+        snaps[s["agent"]] = s
+    return snaps
+
+
+def pick(snaps: dict, focus: str):
+    main = snaps.get(focus) or {"agent": focus, "windows": {}, "history": []}
+    rest = [s for a, s in snaps.items() if a != focus and (s.get("windows") or s.get("note"))]
+    return main, rest
+
+
+def watch(interval: float = 1.0, cfg: dict | None = None, focus: str = "claude", provider=None):
     global CONFIG_PLAN
     cfg = cfg or load_config()
     paint = Paint(cfg.get("color", "auto"))
@@ -879,17 +1297,11 @@ def watch(interval: float = 1.0, cfg: dict | None = None):
 
     out.write("\x1b[?1049h\x1b[?25l")
     try:
-        hist_cache, hist_mtime = [], None
+        cache = {}
         while True:
             now = time.time()
-            data, mtime = load_last()
-            try:
-                hm = os.stat(p("history.jsonl")).st_mtime
-            except OSError:
-                hm = None
-            if hm != hist_mtime:
-                hist_cache, hist_mtime = read_history(), hm
-            frame = render_dashboard(data, hist_cache, paint, now, (now - mtime) if mtime else None)
+            snaps = provider(now) if provider else live_snaps(cfg, now, cache)
+            frame = render_dashboard(*pick(snaps, focus), paint, now)
             out.write("\x1b[H" + frame.replace("\n", "\x1b[K\n") + "\x1b[K\x1b[J")
             out.flush()
             k = key_pressed(interval)
@@ -911,6 +1323,13 @@ def watch(interval: float = 1.0, cfg: dict | None = None):
 def settings_path() -> str:
     return os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude"),
                         "settings.json")
+
+
+def python_cmd() -> str:
+    """How the status line should start Python on this machine."""
+    if os.name == "nt":
+        return "py -3" if shutil.which("py") else f'"{sys.executable}"'
+    return "python3" if shutil.which("python3") else f'"{sys.executable}"'
 
 
 def install():
@@ -935,8 +1354,7 @@ def install():
         with open(p("previous_statusline.json"), "w", encoding="utf-8") as f:
             json.dump(prev, f, indent=2)
 
-    py = "py -3" if os.name == "nt" else "python3"
-    settings["statusLine"] = {"type": "command", "command": f'{py} "{target}"', "padding": 0}
+    settings["statusLine"] = {"type": "command", "command": f'{python_cmd()} "{target}"', "padding": 0}
     os.makedirs(os.path.dirname(sp), exist_ok=True)
     tmp = sp + ".ouroburn.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -947,7 +1365,12 @@ def install():
     print(f"statusLine set in {sp}")
     if prev and "ouroburn" not in json.dumps(prev):
         print("previous statusLine saved; `ouroburn.py uninstall` restores it")
-    print("live dashboard:  python3 ~/.ouroburn/ouroburn.py watch")
+    found = enabled_agents(load_config())
+    if found:
+        print("also tracking: " + ", ".join(found) + " (read from their session logs, nothing installed there)")
+    run = f'{python_cmd()} "{target}"'
+    print(f"live dashboard:     {run} watch      (or: npx ouroburn watch)")
+    print(f"one line for tmux:  {run} status")
 
 
 def uninstall():
@@ -977,9 +1400,9 @@ def uninstall():
 # demo & doctor
 # --------------------------------------------------------------------------
 
-def demo_payload(now: float, scenario: str):
+def demo_payload(now: float, scenario: str, seed: int = 7):
     import random
-    rnd = random.Random(7)
+    rnd = random.Random(seed)
     wk_reset = now + 2.6 * 86400
     fh_reset = now + 1.9 * 3600
     hist = []
@@ -1010,9 +1433,31 @@ def demo_payload(now: float, scenario: str):
     return data, hist
 
 
+def demo_others(now: float, cfg: dict):
+    """Synthetic Codex and Gemini snapshots for the demo."""
+    cdata, chist = demo_payload(now - 1500, "normal", seed=3)
+    for r in chist:
+        r["w"] = {"five_hour": [round(r["w"]["five_hour"][0] * 0.55, 2), r["w"]["five_hour"][1]],
+                  "seven_day": [round(r["w"]["seven_day"][0] * 0.7, 2), r["w"]["seven_day"][1]]}
+    last = chist[-1]["w"]
+    codex = {"agent": "codex", "model": "gpt-5.5-codex", "plan": "Plus",
+             "windows": {k: (v[0], v[1]) for k, v in last.items()},
+             "lengths": {"five_hour": 18000, "seven_day": 604800}, "history": chist,
+             "updated": now - 1500, "ctx": 22, "note": None}
+    day0, day1 = pacific_day(now)
+    req = 212
+    limit = float(cfg.get("gemini_daily_requests") or 0)
+    gemini = {"agent": "gemini", "model": "gemini-3-pro", "plan": None, "history": [],
+              "windows": {"daily": (min(100.0, req / limit * 100), day1)} if limit else {},
+              "lengths": {"daily": 86400}, "updated": now - 600, "ctx": None,
+              "note": f"{req} req · {fmt_tokens(3.4e6)} tok today", "requests": req}
+    return [codex, gemini]
+
+
 def demo(args):
     """Synthetic data; ignores your config and account so output is the same for everyone.
-    Flags: --hot  --weekly-only  --compact  --watch  --dashboard  --set key=value (repeatable)."""
+    Flags: --hot --weekly-only --agents --compact --status --watch --dashboard
+           --focus codex|gemini   --set key=value (repeatable)."""
     global CONFIG_PLAN
     now = time.time()
     scenario = "hot" if "--hot" in args else "normal"
@@ -1034,22 +1479,20 @@ def demo(args):
     CONFIG_PLAN = cfg["plan"]
     set_bar_style(cfg.get("bar_style", "elapsed"))
     paint = Paint(cfg.get("color", "auto"))
+    others = demo_others(now, cfg) if "--agents" in args or "--focus" in args or "--status" in args else []
+    focus = args[args.index("--focus") + 1] if "--focus" in args and args.index("--focus") + 1 < len(args) else "claude"
+    snaps = {"claude": dict(claude_snap(data, now - 5, hist, now, "Max"))}
+    snaps.update({s["agent"]: s for s in others})
     if "--watch" in args:
-        import tempfile
-        d = tempfile.mkdtemp(prefix="ouroburn-demo-")
-        os.environ["OUROBURN_HOME"] = d
-        with open(p("last.json"), "w", encoding="utf-8") as f:
-            json.dump(data, f)
-        with open(p("history.jsonl"), "w", encoding="utf-8") as f:
-            for r in hist:
-                f.write(json.dumps(r) + "\n")
-        watch(cfg=cfg)
-        shutil.rmtree(d, ignore_errors=True)
+        watch(cfg=cfg, focus=focus, provider=lambda t: snaps)
         return
     if "--dashboard" in args:  # one static frame
-        print(render_dashboard(data, hist, paint, now, 5))
+        print(render_dashboard(*pick(snaps, focus), paint, now))
         return
-    print(render_statusline(data, hist, cfg, paint, now))
+    if "--status" in args:
+        print(render_status(list(snaps.values()), cfg, paint, now))
+        return
+    print(render_statusline(data, hist, cfg, paint, now, others))
 
 
 def show_config():
@@ -1068,6 +1511,15 @@ def doctor():
     except Exception as e:
         print("statusLine: (unreadable)", e)
     print(f"history samples: {len(read_history())}")
+    cfg = load_config()
+    now = time.time()
+    print(f"codex  home={codex_home()}  sessions={'yes' if os.path.isdir(os.path.join(codex_home(), 'sessions')) else 'no'}")
+    print(f"gemini home={gemini_home()}  chats={'yes' if os.path.isdir(os.path.join(gemini_home(), 'tmp')) else 'no'}")
+    print(f"agents setting: {cfg.get('agents')!r} → tracking {enabled_agents(cfg) or 'none'}")
+    for a in enabled_agents(cfg):
+        snap = agent_snapshot(a, cfg, now)
+        print(f"  {a}: " + (json.dumps({k: list(v) for k, v in snap['windows'].items()}) + (f"  {snap['note']}" if snap.get('note') else "")
+                             if snap else "no readable session data yet"))
     if mtime:
         print(f"last payload: {fmt_dur(time.time() - mtime)} ago")
         print("rate_limits:", json.dumps(data.get("rate_limits"), indent=2))
@@ -1104,20 +1556,44 @@ def statusline_main():
         pass
     try:
         history = read_history()
-        history = record_sample(data, extract_windows(data), history, cfg, now)
-        sys.stdout.write(render_statusline(data, history, cfg, Paint(cfg.get("color", "auto")), now))
+        ctx = (data.get("context_window") or {}).get("used_percentage")
+        history = record_sample(extract_windows(data), history, cfg, now, "claude", ctx)
+        others = other_agents(cfg, now)
+        sys.stdout.write(render_statusline(data, history, cfg, Paint(cfg.get("color", "auto")), now, others))
     except Exception:
         # a status line must never crash the host
         model = (data.get("model") or {}).get("display_name", "")
         sys.stdout.write(f"◉ OUROBURN {model}")
 
 
+def status_cmd(args):
+    cfg = load_config()
+    if "--plain" in args:
+        cfg["color"] = "none"
+    if "--tmux" in args:
+        cfg["color"] = "tmux"
+    only = args[args.index("--agent") + 1] if "--agent" in args and args.index("--agent") + 1 < len(args) else None
+    now = time.time()
+    snaps = live_snaps(cfg, now, {})
+    if not snaps["claude"].get("windows"):
+        snaps.pop("claude")
+    chosen = [s for a, s in snaps.items() if only in (None, a) and (s.get("windows") or s.get("note"))]
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    print(render_status(chosen, cfg, Paint(cfg.get("color", "auto")), now))
+
+
 def main(argv):
     if len(argv) > 1:
         cmd, rest = argv[1], argv[2:]
         if cmd == "watch":
-            return watch()
-        if cmd == "install":
+            focus = rest[rest.index("--agent") + 1] if "--agent" in rest and rest.index("--agent") + 1 < len(rest) else "claude"
+            return watch(focus=focus)
+        if cmd == "status":
+            return status_cmd(rest)
+        if cmd in ("install", "update"):
             return install()
         if cmd == "uninstall":
             return uninstall()

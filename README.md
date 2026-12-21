@@ -2,12 +2,13 @@
 
 # ◉ OUROBURN
 
-**Your Claude Code quota, live in the status line.**
+**Your Claude Code quota, live in the status line, with Codex and Gemini alongside.**
 
 ![python](https://img.shields.io/badge/python-3.8%2B-a78bfa?style=flat-square)
 ![dependencies](https://img.shields.io/badge/dependencies-none-22d3ee?style=flat-square)
 ![platforms](https://img.shields.io/badge/macOS%20·%20Linux%20·%20WSL%20·%20Windows-f472b6?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-4ade80?style=flat-square)
+![npm](https://img.shields.io/badge/npx-ouroburn-fbbf24?style=flat-square)
 
 <img src="assets/compact.svg" alt="Ouroburn compact status line">
 
@@ -25,6 +26,8 @@ You work, and Ouroburn keeps an eye on your quota. It sits in Claude Code's stat
 - **Where will I end up?** A projection for the moment the window resets.
 - **Will I run out?** If you're on track to hit 100 % before the reset, it tells you when.
 
+Use Codex CLI or Gemini CLI too? Ouroburn picks them up automatically and shows them next to Claude.
+
 For the bigger picture, open the live dashboard in a second terminal.
 
 Everything stays on your machine. Ouroburn only reads what Claude Code already passes to its status line, so no network, no tokens, no setup beyond one command.
@@ -34,12 +37,20 @@ Everything stays on your machine. Ouroburn only reads what Claude Code already p
 ## Quick start
 
 ```bash
+npx ouroburn install
+```
+
+That's it. The next Claude Code prompt shows the meter.
+
+Prefer git, or no Node around?
+
+```bash
 git clone https://github.com/0xspaanky/ouroburn.git
 cd ouroburn
 python3 ouroburn.py install
 ```
 
-That's it. The next Claude Code prompt shows the meter.
+Either way you need **Python 3.8+**. Node is only used for the `npx` install; the status line itself runs on Python. To update, run `npx ouroburn@latest install` again (or `git pull` + `install`).
 
 `install` copies the script to `~/.ouroburn/`, points `statusLine` in `~/.claude/settings.json` at it, backs up your settings to `~/.ouroburn/settings.backup.<time>.json` and remembers any status line you had before. `python3 ~/.ouroburn/ouroburn.py uninstall` puts the old one back.
 
@@ -119,10 +130,61 @@ Want some of the detail back on the single line? Use `compact_extras`:
 
 ---
 
+## Codex and Gemini
+
+If you also use **OpenAI Codex CLI** or **Google Gemini CLI**, Ouroburn finds them and adds them to the same views:
+
+<img src="assets/agents.svg" alt="Claude Code, Codex and Gemini together">
+
+Neither CLI can run a custom status line, so Ouroburn doesn't install anything into them. It reads the session logs they already write:
+
+| CLI | Where Ouroburn looks | What you get |
+|---|---|---|
+| **Codex** | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (or `$CODEX_HOME`) | Your real **5‑hour and weekly** limits: Codex records them after every reply. Same bars, pace, burn and projections as Claude. |
+| **Gemini** | `~/.gemini/tmp/*/chats/` | **Requests and tokens since midnight Pacific**, when Gemini's daily quota resets. Gemini doesn't report a percentage, so set `gemini_daily_requests` to your plan's daily limit and you get a bar too. |
+
+Where they show up:
+
+- **in Claude Code's status line**, next to Claude, when you've used them in the last day (`"agents": []` turns this off),
+- **in the dashboard**: `ouroburn watch --agent codex` puts Codex in the snakes, with the others listed below,
+- **anywhere else** with `ouroburn status`, the one‑liner below.
+
+### `ouroburn status`: for tmux, prompts and bars
+
+One line covering every agent:
+
+<img src="assets/status.svg" alt="ouroburn status">
+
+```bash
+ouroburn status                    # colours for your terminal
+ouroburn status --agent codex      # just one agent
+ouroburn status --plain            # no colours
+ouroburn status --tmux             # tmux colour codes
+```
+
+**tmux**, live in the status bar:
+
+```tmux
+set -g status-interval 30
+set -g status-right '#(ouroburn status --tmux)'
+```
+
+**Shell prompt** (bash/zsh), printed before each prompt:
+
+```bash
+PROMPT_COMMAND='ouroburn status --agent codex'      # bash
+precmd() { ouroburn status --agent codex }          # zsh
+```
+
+Installed with `npx` or git rather than `npm i -g`? Use `python3 ~/.ouroburn/ouroburn.py status` in place of `ouroburn status`.
+
+---
+
 ## Live dashboard
 
 ```bash
-python3 ~/.ouroburn/ouroburn.py watch
+python3 ~/.ouroburn/ouroburn.py watch                 # or: npx ouroburn watch
+python3 ~/.ouroburn/ouroburn.py watch --agent codex   # focus another CLI
 ```
 
 Run it in a second terminal or a split pane:
@@ -133,6 +195,9 @@ Run it in a second terminal or a split pane:
 - **Side panel.** Reset time, elapsed %, live burn, the *budget* (how many %/h you can still afford to land exactly on 100 %), and the verdict.
 - **BURN.** 5‑hour usage in 10‑minute buckets.
 - **HEATMAP.** When during the week you actually spend your quota, by day × hour.
+- **OTHER AGENTS.** The rest of your CLIs at a glance.
+
+<img src="assets/dashboard-codex.svg" alt="dashboard focused on Codex">
 
 ---
 
@@ -151,7 +216,9 @@ Settings live in `~/.ouroburn/config.json`, created on install. Changes apply on
 | `show_spark` | `true` | sparklines and burn rate (`rows`) |
 | `show_model_windows` | `true` | `7d·opus` / `7d·sonnet` rows when reported |
 | `plan` | `"auto"` | or any label to display, e.g. `"Max"` |
-| `color` | `"auto"` | `"truecolor"`, `"256"`, `"none"` (also honours `NO_COLOR`) |
+| `agents` | `"auto"` | other CLIs to show: `"auto"` (whatever is installed), `["codex"]`, `["codex", "gemini"]`, `[]` for none |
+| `gemini_daily_requests` | `0` | your Gemini daily request limit; `0` just counts requests and tokens |
+| `color` | `"auto"` | `"truecolor"`, `"256"`, `"none"`, `"tmux"` (also honours `NO_COLOR`) |
 | `sample_every_s` | `60` | min seconds between history rows when nothing changes |
 | `history_days` | `15` | how much history to keep |
 
@@ -182,9 +249,20 @@ Settings live in `~/.ouroburn/config.json`, created on install. Changes apply on
 { "color": "none" }
 ```
 
+**Claude only:** keep Codex and Gemini out of the status line.
+```json
+{ "agents": [] }
+```
+
+**Gemini with a bar:** e.g. a 1,000‑requests‑a‑day plan.
+```json
+{ "gemini_daily_requests": 1000 }
+```
+
 Preview any combination without touching your config:
 ```bash
 python3 ouroburn.py demo --compact --set bar_style=marker --set 'compact_extras=["pace"]'
+python3 ouroburn.py demo --agents --compact      # with Codex and Gemini
 ```
 
 ---
@@ -195,6 +273,7 @@ python3 ouroburn.py demo --compact --set bar_style=marker --set 'compact_extras=
 2. Each reading is appended to `~/.ouroburn/history.jsonl`: at most one row a minute unless a value moves, trimmed to `history_days`. Window resets are detected, so they never count as negative usage.
 3. Pace, burn, projections, sparklines and the dashboard are all computed from that file.
 4. The latest payload is kept in `~/.ouroburn/last.json` for the dashboard.
+5. Codex and Gemini are read from their own session logs, with the results cached by file size and mtime so the status line stays fast. Their samples go to `history-codex.jsonl` / `history-gemini.jsonl`.
 
 Data only flows while Claude Code is running: Ouroburn measures, it does not poll. A status line must never break its host, so any error falls back to a one‑word line.
 
@@ -202,26 +281,31 @@ Data only flows while Claude Code is running: Ouroburn measures, it does not pol
 
 | Command | |
 |---|---|
-| `ouroburn.py install` | install / update, set as Claude Code status line |
+| `ouroburn.py install` | install / update, set as Claude Code status line (`update` does the same) |
 | `ouroburn.py uninstall` | restore your previous status line (history is kept) |
-| `ouroburn.py watch` | live dashboard |
-| `ouroburn.py demo [flags]` | synthetic preview: `--compact --hot --weekly-only --watch --dashboard --set key=value` |
+| `ouroburn.py watch [--agent codex\|gemini]` | live dashboard |
+| `ouroburn.py status [--agent X] [--plain\|--tmux]` | one line for every agent |
+| `ouroburn.py demo [flags]` | synthetic preview: `--compact --hot --weekly-only --agents --status --watch --dashboard --focus codex --set key=value` |
 | `ouroburn.py config` | print the active config |
-| `ouroburn.py doctor` | what Ouroburn sees: settings, sample count, the raw `rate_limits` |
+| `ouroburn.py doctor` | what Ouroburn sees: settings, sample count, the raw `rate_limits`, Codex/Gemini detection |
 
-Set `OUROBURN_HOME` to keep state somewhere other than `~/.ouroburn`, and `CLAUDE_CONFIG_DIR` if your Claude settings live elsewhere.
+With `npm i -g ouroburn` every command is just `ouroburn <command>`; with `npx`, `npx ouroburn <command>`.
+
+Set `OUROBURN_HOME` to keep state somewhere other than `~/.ouroburn`, `CLAUDE_CONFIG_DIR` if your Claude settings live elsewhere, `CODEX_HOME` for Codex, and `OUROBURN_GEMINI_DIR` for a non-default Gemini folder.
 
 ## Troubleshooting
 
 - **"no quota data yet".** Quota windows appear after the first reply on a subscription plan (Pro / Max / Team). API‑key sessions have no quota to show.
 - **Only a `7d` row.** That's normal: your account currently reports only the weekly window.
 - **Burn rate `0.0`, no sparkline.** Ouroburn needs a few readings with movement. Give it some prompts.
+- **Codex not showing.** It appears after your first Codex reply on a ChatGPT plan (that's when Codex writes its limits). Check `doctor`: it shows whether `~/.codex/sessions` was found.
+- **Gemini shows counts but no bar.** Set `gemini_daily_requests`. Gemini doesn't publish a usage percentage.
 - **Odd glyphs.** Use a font with box‑drawing characters (Cascadia, JetBrains Mono, SF Mono, Fira Code…).
 - **Anything else.** Run `python3 ~/.ouroburn/ouroburn.py doctor`.
 
 ## Contributing
 
-One file, standard library only. Run the demos before sending a change. The screenshots are generated from the real renderer:
+`ouroburn.py` is the whole tool: one file, standard library only. `bin/ouroburn.js` is the npm launcher that finds Python. Run the demos before sending a change. The screenshots are generated from the real renderer:
 
 ```bash
 python3 scripts/screenshots.py      # rewrites assets/*.svg
