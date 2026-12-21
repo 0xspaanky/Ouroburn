@@ -18,14 +18,14 @@
 <rect x="207.2" y="51.2" width="4.3" height="3.5" fill="#f43f5e"/>
 <rect x="215.8" y="52.5" width="8.9" height="1.0" fill="#343944"/>
 <rect x="224.4" y="52.5" width="8.9" height="1.0" fill="#343944"/>
-<text x="241.6 250.2 258.8" y="58.2" fill="#f43f5e" font-weight="bold">74%</text>
-<text x="276.0 284.6 293.2 301.8" y="58.2" fill="#fbbf24">+12%</text>
+<text x="241.6 250.2 258.8" y="58.2" fill="#f43f5e" font-weight="bold">73%</text>
+<text x="276.0 284.6 293.2 301.8" y="58.2" fill="#fbbf24">+11%</text>
 <text x="319.0 327.6 336.2 344.8 353.4" y="58.2" fill="#fbbf24">ahead</text>
-<text x="370.6 379.2 387.8 396.4 405.0 413.6 422.2" y="58.2" fill="#a0a8b8">25.4%/h</text>
+<text x="370.6 379.2 387.8 396.4 405.0 413.6 422.2" y="58.2" fill="#a0a8b8">26.4%/h</text>
 <text x="439.4" y="58.2" fill="#f43f5e" font-weight="bold">▲</text>
 <text x="456.6 465.2 473.8" y="58.2" fill="#f43f5e" font-weight="bold">dry</text>
 <text x="491.0 499.6" y="58.2" fill="#f43f5e" font-weight="bold">in</text>
-<text x="516.8 525.4 534.0 542.6 551.2" y="58.2" fill="#f43f5e" font-weight="bold">1h00m</text>
+<text x="516.8 525.4 534.0 542.6 551.2" y="58.2" fill="#f43f5e" font-weight="bold">1h02m</text>
 <text x="568.4" y="58.2" fill="#343944">│</text>
 <text x="585.6" y="58.2" fill="#646c7c">↺</text>
 <text x="602.8 611.4 620.0 628.6 637.2" y="58.2" fill="#646c7c">1h53m</text>
@@ -43,11 +43,11 @@
 <text x="783.4 792.0 800.6" y="58.2" fill="#f43f5e" font-weight="bold">91%</text>
 <text x="817.8 826.4 835.0 843.6" y="58.2" fill="#f43f5e">+28%</text>
 <text x="860.8 869.4 878.0 886.6 895.2" y="58.2" fill="#f43f5e">ahead</text>
-<text x="912.4 921.0 929.6 938.2 946.8 955.4 964.0" y="58.2" fill="#a0a8b8">40.0%/d</text>
+<text x="912.4 921.0 929.6 938.2 946.8 955.4 964.0" y="58.2" fill="#a0a8b8">40.1%/d</text>
 <text x="981.2" y="58.2" fill="#f43f5e" font-weight="bold">▲</text>
 <text x="998.4 1007.0 1015.6" y="58.2" fill="#f43f5e" font-weight="bold">dry</text>
 <text x="1032.8 1041.4" y="58.2" fill="#f43f5e" font-weight="bold">in</text>
-<text x="1058.6 1067.2 1075.8 1084.4 1093.0" y="58.2" fill="#f43f5e" font-weight="bold">5h41m</text>
+<text x="1058.6 1067.2 1075.8 1084.4 1093.0" y="58.2" fill="#f43f5e" font-weight="bold">5h38m</text>
 <text x="1110.2" y="58.2" fill="#343944">│</text>
 <text x="1127.4" y="58.2" fill="#646c7c">↺</text>
 <text x="1144.6 1153.2" y="58.2" fill="#646c7c">2d</text>

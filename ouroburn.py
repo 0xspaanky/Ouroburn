@@ -61,6 +61,7 @@ DEFAULT_CONFIG = {
     "admin_key_file": "",      # file holding an Admin API key; or set OUROBURN_ADMIN_KEY
     "keys_refresh_min": 15,    # how often the dashboard re-reads per-key usage
     "keys_rows": 8,            # how many keys the panel lists
+    "key_budgets": {},         # weekly USD budget per key name or id, e.g. {"alice": 100}
     "show_context": True,
     "show_cost": True,
     "show_spark": True,
@@ -777,58 +778,55 @@ def _iso(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def fetch_keys(cfg: dict, now: float) -> dict:
-    """Month, 7-day and today totals per API key: cost (USD) and tokens."""
+def week_window(now: float, week_reset):
+    """(start, reset) of the current week. Follows Claude's weekly reset when known,
+    so every "week" in Ouroburn means the same thing; else Monday 00:00 UTC."""
+    if week_reset and week_reset > now:
+        return week_reset - 7 * 86400, week_reset
+    if week_reset:                       # a reset in the past: roll forward in 7-day steps
+        k = math.ceil((now - week_reset) / (7 * 86400)) or 1
+        nxt = week_reset + k * 7 * 86400
+        return nxt - 7 * 86400, nxt
+    day0 = (now // 86400) * 86400
+    monday = day0 - datetime.fromtimestamp(now, timezone.utc).weekday() * 86400
+    return monday, monday + 7 * 86400
+
+
+def fetch_keys(cfg: dict, now: float, week_reset=None) -> dict:
+    """This week (since the weekly reset), today and this month per API key: USD and tokens."""
     anthropic = import_sdk()
     client = anthropic.Anthropic(api_key=admin_key(cfg), timeout=60,
                                  default_headers={"User-Agent": f"ouroburn/{VERSION}"})
     an = client.beta.organization.analytics
+    week0, reset = week_window(now, week_reset)
     today0 = (now // 86400) * 86400                       # UTC midnight
-    week0 = today0 - 6 * 86400                            # 7 days including today
     d = datetime.fromtimestamp(now, timezone.utc)
     month0 = datetime(d.year, d.month, 1, tzinfo=timezone.utc).timestamp()
-    start = min(month0, week0)
 
     per, refreshed = {}, []
 
     def slot(kid):
-        return per.setdefault(kid or "", {"month_c": 0.0, "week_c": 0.0, "today_c": 0.0,
-                                         "month_tok": 0, "today_tok": 0, "month_req": 0})
+        return per.setdefault(kid or "", {"week_c": 0.0, "today_c": 0.0, "month_c": 0.0,
+                                         "week_tok": 0, "week_req": 0})
 
-    def spread(kid, ts, field_c=None, cents=0.0, tok=0, req=0, today=False):
-        e = slot(kid)
-        if today or ts >= month0:
-            e["month_c"] += cents
-            e["month_tok"] += tok
-            e["month_req"] += req
-        if today or ts >= week0:
-            e["week_c"] += cents
-        if today:
-            e["today_c"] += cents
-            e["today_tok"] += tok
-
-    # whole UTC days so far (daily buckets stop at midnight) ...
-    if start < today0:
-        rng = dict(starting_at=_iso(start), ending_at=_iso(today0), time_bucket_width="1d",
-                   group_by=["api_key_id"], limit=1000)
+    def totals(start, cost_field, usage=False):
+        # ranges without a bucket width round down to the hour, so skip one under an hour old
+        if now - start < 3600:
+            return
+        rng = dict(starting_at=_iso(start), ending_at=_iso(now), group_by=["api_key_id"], limit=1000)
         page = an.cost.list(**rng)
         refreshed.append(page.data_refreshed_at)
         for row in page:
-            spread(row.group.api_key_id, _dt(row.starting_at), cents=float(row.cost.amount or 0))
-        page = an.usage.list(**rng)
-        for row in page:
-            spread(row.group.api_key_id, _dt(row.starting_at),
-                   tok=int(row.usage.total_tokens or 0), req=int(row.usage.requests or 0))
-    # ... plus today so far (the range rounds down to the hour)
-    if now - today0 >= 3600:
-        rng = dict(starting_at=_iso(today0), ending_at=_iso(now), group_by=["api_key_id"], limit=1000)
-        page = an.cost.list(**rng)
-        refreshed.append(page.data_refreshed_at)
-        for row in page:
-            spread(row.group.api_key_id, now, cents=float(row.cost.amount or 0), today=True)
-        for row in an.usage.list(**rng):
-            spread(row.group.api_key_id, now, tok=int(row.usage.total_tokens or 0),
-                   req=int(row.usage.requests or 0), today=True)
+            slot(row.group.api_key_id)[cost_field] += float(row.cost.amount or 0)
+        if usage:
+            for row in an.usage.list(**rng):
+                e = slot(row.group.api_key_id)
+                e["week_tok"] += int(row.usage.total_tokens or 0)
+                e["week_req"] += int(row.usage.requests or 0)
+
+    totals(week0, "week_c", usage=True)
+    totals(today0, "today_c")
+    totals(month0, "month_c")
 
     names = {}
     for k in client.beta.organization.api_keys.list(limit=100):
@@ -838,9 +836,10 @@ def fetch_keys(cfg: dict, now: float) -> dict:
         name, status = names.get(kid, (None, None))
         label = name or ("no key · Console/WIF" if not kid else kid[-8:])
         keys.append(dict(e, id=kid, name=label, status=status))
-    keys.sort(key=lambda k: k["month_c"], reverse=True)
+    keys.sort(key=lambda k: (k["week_c"], k["month_c"]), reverse=True)
     ref = [_dt(r) for r in refreshed if r]
-    return {"fetched_at": now, "refreshed_at": min(ref) if ref else None, "keys": keys, "error": None}
+    return {"fetched_at": now, "refreshed_at": min(ref) if ref else None, "week0": week0, "reset": reset,
+            "keys": keys, "error": None}
 
 
 def keys_error(e) -> str:
@@ -872,22 +871,23 @@ class KeysFeed:
         self.busy = False
         self.tried = 0.0
 
-    def tick(self, now: float):
+    def tick(self, now: float, week_reset=None):
         if self.busy or not keys_enabled(self.cfg):
             return
         fetched = self.state.get("fetched_at") or 0
         stale = now - fetched > float(self.cfg.get("keys_refresh_min", 15)) * 60
-        if not stale or now - self.tried < 120:
+        new_week = self.state.get("week0") and week_window(now, week_reset)[0] != self.state.get("week0")
+        if not (stale or new_week) or now - self.tried < 120:
             return
         import threading
         self.busy, self.tried = True, now
-        threading.Thread(target=self._run, args=(now,), daemon=True).start()
+        threading.Thread(target=self._run, args=(now, week_reset), daemon=True).start()
 
-    def _run(self, now: float):
+    def _run(self, now: float, week_reset=None):
         try:
             if not admin_key(self.cfg):
                 raise RuntimeError("no admin key: set OUROBURN_ADMIN_KEY or admin_key_file")
-            st = fetch_keys(self.cfg, now)
+            st = fetch_keys(self.cfg, now, week_reset)
             self.state = st
             os.makedirs(home_dir(), exist_ok=True)
             tmp = p("keys-cache.json.tmp")
@@ -909,46 +909,81 @@ def money(cents: float) -> str:
     return f"${d:.2f}" if d < 100 else f"${d:.0f}"
 
 
-def render_keys_panel(state: dict, paint: Paint, cols: int, now: float, max_rows: int, busy: bool = False):
+def key_budget(k: dict, budgets: dict):
+    """Weekly USD budget for a key, by name or id (names compared case-insensitively)."""
+    if not budgets:
+        return None
+    if k.get("id") in budgets:
+        return float(budgets[k["id"]])
+    low = {str(n).lower(): v for n, v in budgets.items()}
+    v = low.get(str(k.get("name", "")).lower())
+    return float(v) if v is not None else None
+
+
+def budget_cell(k: dict, budget: float, state: dict, paint: Paint, now: float, bw: int) -> str:
+    """The quota treatment for a key: bar against the week's clock, then a verdict."""
+    used = k["week_c"] / 100 / budget * 100 if budget > 0 else 0.0
+    w = Win("seven_day", used, state.get("reset"), [], now, 7 * 86400)
+    txt = paint.c(f"{used:>3.0f}% of ${budget:g}", w.color, bold=w.used >= LIMIT)
+    if w.used >= LIMIT:
+        txt += " " + paint.c("■ over", RED, bold=True)
+    elif w.dries_before_reset and w.dry_in is not None and (w.projected or 0) >= 100:
+        txt += " " + paint.c(f"▲ over {fmt_when(now + w.dry_in)}", RED, bold=True)
+    elif w.projected is not None:
+        txt += " " + paint.c(f"→{w.projected:.0f}%", w.color)
+    return bar(w, bw, paint) + " " + txt
+
+
+def render_keys_panel(state: dict, paint: Paint, cols: int, now: float, max_rows: int,
+                      busy: bool = False, budgets: dict | None = None):
     head = paint.c("API KEYS", VIOLET, bold=True)
     keys = state.get("keys") or []
+    bits = []
+    if state.get("reset"):
+        left = state["reset"] - now
+        bits.append(f"this week · resets {fmt_when(state['reset'])}" + (f" (in {fmt_dur(left)})" if left > 0 else ""))
     if state.get("refreshed_at"):
-        sub = f"  month to date, UTC · data as of {datetime.fromtimestamp(state['refreshed_at'], timezone.utc).strftime('%a %H:%M')} UTC"
-    elif keys:
-        sub = "  month to date, UTC"
-    else:
-        sub = "  per-key usage of your Console organization"
+        bits.append(f"data as of {datetime.fromtimestamp(state['refreshed_at']).strftime('%a %H:%M')}")
     if busy:
-        sub += " · refreshing…"
-    out = [head + paint.c(sub, DIM)]
+        bits.append("refreshing…")
+    out = [head + paint.c("  " + (" · ".join(bits) or "per-key usage of your Console organization"), DIM)]
     if state.get("error"):
         out.append("  " + paint.c("! " + state["error"], AMBER))
     if not keys:
         if not state.get("error"):
             out.append("  " + paint.c("fetching… (usage data lags 4–24 h behind real time)" if busy
-                                      else "no usage this month yet", DIM))
+                                      else "no usage this week yet", DIM))
         return out
-    total = sum(k["month_c"] for k in keys) or 1
-    name_w = max(8, min(22, max(len(k["name"]) for k in keys)))
-    bw = max(8, min(24, cols - name_w - 62))
-    out.append("  " + paint.c(f"{'key':<{name_w}}  {'share':<{bw}}  {'month':>8} {'7 days':>8} {'today':>8} {'tokens':>8} {'req':>7}", DIM))
+    budgets = budgets or {}
+    total = sum(k["week_c"] for k in keys)
+    name_w = max(8, min(20, max(len(k["name"]) for k in keys)))
+    sw = 10                                                 # share bar
+    has_budget = any(key_budget(k, budgets) for k in keys)
+    bw = 10                                                 # budget bar
+    out.append("  " + paint.c(f"{'key':<{name_w}}  {'share of week':<{sw + 5}}  {'week':>8}  "
+                              + (f"{'budget':<{bw + 30}}" if has_budget else "")
+                              + f"{'today':>8} {'month':>8} {'tokens':>7}", DIM))
     for k in keys[:max_rows]:
-        share = k["month_c"] / total
-        n = share * bw
-        barh = paint.c("━" * int(n), grad(share)) + (paint.c("╸", grad(share)) if n - int(n) >= 0.5 else "") \
-            + paint.c("─" * (bw - int(n) - (1 if n - int(n) >= 0.5 else 0)), FAINT)
-        name = k["name"][:name_w]
+        share = k["week_c"] / total if total else 0.0
+        n = round(share * sw)
+        sbar = paint.c("━" * n, grad(share)) + paint.c("─" * (sw - n), FAINT)
         col = SOFT if k.get("status") in (None, "active") else DIM
-        out.append("  " + paint.c(f"{name:<{name_w}}", col) + "  " + barh + "  "
-                   + paint.c(f"{money(k['month_c']):>8}", WHITE, bold=True)
-                   + paint.c(f" {money(k['week_c']):>8} {money(k['today_c']):>8}", SOFT)
-                   + paint.c(f" {fmt_tokens(k['month_tok']):>8} {k['month_req']:>7}", DIM))
+        b = key_budget(k, budgets)
+        bcell = ""
+        if has_budget:
+            bcell = pad(budget_cell(k, b, state, paint, now, bw) if b else paint.c("no budget", FAINT), bw + 30)
+        out.append("  " + paint.c(f"{k['name'][:name_w]:<{name_w}}", col) + "  " + sbar
+                   + paint.c(f" {share * 100:>3.0f}%", SOFT) + "  "
+                   + paint.c(f"{money(k['week_c']):>8}", WHITE, bold=True) + "  " + bcell
+                   + paint.c(f"{money(k['today_c']):>8} {money(k['month_c']):>8}", SOFT)
+                   + paint.c(f" {fmt_tokens(k['week_tok']):>7}", DIM))
     if len(keys) > max_rows:
         rest = keys[max_rows:]
-        out.append("  " + paint.c(f"+ {len(rest)} more keys · {money(sum(k['month_c'] for k in rest))}", DIM))
-    out.append("  " + paint.c(f"{'total':<{name_w}}  {'':<{bw}}  ", DIM)
-               + paint.c(f"{money(total if keys else 0):>8}", WHITE, bold=True)
-               + paint.c(f" {money(sum(k['week_c'] for k in keys)):>8} {money(sum(k['today_c'] for k in keys)):>8}", SOFT))
+        out.append("  " + paint.c(f"+ {len(rest)} more keys · {money(sum(k['week_c'] for k in rest))} this week", DIM))
+    out.append("  " + paint.c(f"{'total':<{name_w}}  {'':<{sw + 5}}  ", DIM)
+               + paint.c(f"{money(total):>8}", WHITE, bold=True) + "  "
+               + (" " * (bw + 30) if has_budget else "")
+               + paint.c(f"{money(sum(k['today_c'] for k in keys)):>8} {money(sum(k['month_c'] for k in keys)):>8}", SOFT))
     return out
 
 
@@ -1399,7 +1434,7 @@ WAITING = {'claude': ['Waiting for Claude Code…', 'Samples arrive each time th
 
 
 def render_dashboard(main: dict, others, paint: Paint, now: float, keys=None) -> str:
-    """`keys`: (state, max_rows, busy) for the API-key panel, or None to leave it out."""
+    """`keys`: (state, max_rows, busy, budgets) for the API-key panel, or None to leave it out."""
     cols, rows = shutil.get_terminal_size((100, 40))
     history = main.get("history") or []
     ws = agent_wins(main, now) if main.get("windows") else []
@@ -1480,8 +1515,8 @@ def render_dashboard(main: dict, others, paint: Paint, now: float, keys=None) ->
     # API keys (Console organization), when configured
     if keys is not None:
         out.append(paint.c("─" * (cols - 1), FAINT))
-        state, max_rows, busy = keys
-        out += render_keys_panel(state, paint, cols, now, max_rows, busy)
+        state, max_rows, busy, budgets = keys
+        out += render_keys_panel(state, paint, cols, now, max_rows, busy, budgets)
 
     # heatmap: the longest window, by day x hour
     if rows - len(out) >= 11:
@@ -1602,11 +1637,13 @@ def watch(interval: float = 1.0, cfg: dict | None = None, focus: str = "claude",
             now = time.time()
             snaps = provider(now) if provider else live_snaps(cfg, now, cache)
             rows_k = int(cfg.get("keys_rows", 8))
+            budgets = cfg.get("key_budgets") or {}
             if feed:
-                feed.tick(now)
-                keys = (feed.state, rows_k, feed.busy)
+                wk = (snaps.get("claude") or {}).get("windows", {}).get("seven_day")
+                feed.tick(now, wk[1] if wk else None)
+                keys = (feed.state, rows_k, feed.busy, budgets)
             else:
-                keys = (keys_state, rows_k, False) if keys_state is not None else None
+                keys = (keys_state, rows_k, False, budgets) if keys_state is not None else None
             frame = render_dashboard(*pick(snaps, focus), paint, now, keys)
             out.write("\x1b[H" + frame.replace("\n", "\x1b[K\n") + "\x1b[K\x1b[J")
             out.flush()
@@ -1760,15 +1797,20 @@ def demo_others(now: float, cfg: dict):
     return [codex, gemini]
 
 
-def demo_keys(now: float) -> dict:
-    """Synthetic per-key usage for the demo."""
-    rows = [("alice-research", 41250, 9800, 1210, 38.2e6, 4120), ("bob-backend", 18800, 6100, 950, 17.5e6, 2210),
-            ("ci-pipeline", 9420, 2300, 410, 12.1e6, 8030), ("sara-prototype", 5130, 5130, 0, 4.4e6, 610),
-            ("no key · Console/WIF", 980, 120, 0, 0.9e6, 75), ("old-intern", 310, 0, 0, 0.2e6, 22)]
+DEMO_BUDGETS = {"alice-research": 150, "bob-backend": 60, "sara-prototype": 40}
+
+
+def demo_keys(now: float, week_reset=None) -> dict:
+    """Synthetic per-key usage for the demo (week / today / month in cents)."""
+    week0, reset = week_window(now, week_reset)
+    rows = [("alice-research", 9820, 1210, 41250, 9.1e6), ("bob-backend", 6100, 950, 18800, 5.2e6),
+            ("ci-pipeline", 2300, 410, 9420, 3.3e6), ("sara-prototype", 1730, 0, 5130, 1.4e6),
+            ("no key · Console/WIF", 120, 0, 980, 0.1e6), ("old-intern", 0, 0, 310, 0)]
     keys = [{"id": f"apikey_{i}", "name": n, "status": "inactive" if n == "old-intern" else "active",
-             "month_c": m, "week_c": w, "today_c": t, "month_tok": int(tok), "today_tok": 0, "month_req": r}
-            for i, (n, m, w, t, tok, r) in enumerate(rows)]
-    return {"fetched_at": now - 300, "refreshed_at": now - 3 * 3600, "keys": keys, "error": None}
+             "week_c": w, "today_c": t, "month_c": m, "week_tok": int(tok), "week_req": 0}
+            for i, (n, w, t, m, tok) in enumerate(rows)]
+    return {"fetched_at": now - 300, "refreshed_at": now - 3 * 3600, "week0": week0, "reset": reset,
+            "keys": keys, "error": None}
 
 
 def demo(args):
@@ -1800,13 +1842,20 @@ def demo(args):
     focus = args[args.index("--focus") + 1] if "--focus" in args and args.index("--focus") + 1 < len(args) else "claude"
     snaps = {"claude": dict(claude_snap(data, now - 5, hist, now, "Max"))}
     snaps.update({s["agent"]: s for s in others})
-    kstate = demo_keys(now) if "--keys" in args else None
+    kstate = None
+    if "--keys" in args:
+        wk = snaps["claude"]["windows"].get("seven_day")
+        kstate = demo_keys(now, wk[1] if wk else None)
+        cfg.setdefault("key_budgets", {})
+        if not cfg["key_budgets"]:
+            cfg["key_budgets"] = dict(DEMO_BUDGETS)
     if "--watch" in args:
         watch(cfg=cfg, focus=focus, provider=lambda t: snaps, keys_state=kstate)
         return
     if "--dashboard" in args:  # one static frame
         print(render_dashboard(*pick(snaps, focus), paint, now,
-                               (kstate, int(cfg.get("keys_rows", 8)), False) if kstate else None))
+                               (kstate, int(cfg.get("keys_rows", 8)), False, cfg.get("key_budgets") or {})
+                               if kstate else None))
         return
     if "--status" in args:
         print(render_status(list(snaps.values()), cfg, paint, now))

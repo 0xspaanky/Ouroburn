@@ -203,7 +203,7 @@ Run it in a second terminal or a split pane:
 
 ## API keys: usage per person
 
-Gave API keys to other people from your Claude Console organization? The dashboard can show **how much each key spends**: this month, the last 7 days and today, in dollars and tokens, with each key's name and its share of the total.
+Gave API keys to other people from your Claude Console organization? The dashboard shows **how much each key spends this week**, with its share of the week, today and the month, and optionally **a weekly budget per person**.
 
 <img src="assets/dashboard-keys.svg" alt="API keys panel in the dashboard">
 
@@ -227,10 +227,20 @@ and in `~/.ouroburn/config.json`:
 
 (or `export OUROBURN_ADMIN_KEY=…` in the terminal that runs `watch`). Don't put the admin key in `ANTHROPIC_API_KEY`: Claude Code would pick it up.
 
+**The week follows your Claude weekly reset**, so "this week" means the same thing everywhere in Ouroburn. API keys don't have a weekly limit of their own; they're billed per token. Lining them up with your reset just gives everything one clock. Without a Claude reading yet, the week starts Monday 00:00 UTC.
+
+**Weekly budgets**, by key name (any letter case) or key id, in dollars:
+
+```json
+{ "key_budgets": { "alice-research": 150, "bob-backend": 60 } }
+```
+
+Each budgeted key gets the same treatment as your quota: a bar measured against the week's clock (dim violet = room left, red = spending faster than the budget allows), then `→69%` (projected at reset), `▲ over Thu 00:49` (on track to pass the budget, and when), or `■ over`. Budgets are for watching only; Ouroburn doesn't block anything. To actually cap spending, use spend limits in the Console.
+
 Good to know:
 
 - **Not real time.** Anthropic's usage data lands **within about 4 hours, sometimes up to 24**. The panel says how fresh it is ("data as of…") and re-reads every 15 minutes in the background.
-- **Days are UTC**, like Anthropic's billing.
+- **Today and month are UTC days**, like Anthropic's billing; the week runs from reset to reset.
 - Requests made without an API key (Console workbench, Claude Code signed in without a key, workload identity) show up as **"no key"**.
 - Only the dashboard uses this. The status line stays dependency-free and never calls the API.
 
@@ -255,6 +265,7 @@ Settings live in `~/.ouroburn/config.json`, created on install. Changes apply on
 | `gemini_daily_requests` | `0` | your Gemini daily request limit; `0` just counts requests and tokens |
 | `keys_panel` | `"auto"` | API‑key panel in the dashboard: `"auto"` (when an admin key is set), `true`, `false` |
 | `admin_key_file` | `""` | file holding your Admin API key (or set `OUROBURN_ADMIN_KEY`) |
+| `key_budgets` | `{}` | weekly USD budget per key name or id, e.g. `{"alice": 100}` |
 | `keys_refresh_min` / `keys_rows` | `15` / `8` | how often the panel re-reads, how many keys it lists |
 | `color` | `"auto"` | `"truecolor"`, `"256"`, `"none"`, `"tmux"` (also honours `NO_COLOR`) |
 | `sample_every_s` | `60` | min seconds between history rows when nothing changes |

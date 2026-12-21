@@ -10,6 +10,7 @@
   "admin_key_file": "",
   "keys_refresh_min": 15,
   "keys_rows": 8,
+  "key_budgets": {},
   "show_context": true,
   "show_cost": true,
   "show_spark": true,
