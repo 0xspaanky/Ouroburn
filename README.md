@@ -28,9 +28,11 @@ You work, and Ouroburn keeps an eye on your quota. It sits in Claude Code's stat
 
 Use Codex CLI or Gemini CLI too? Ouroburn picks them up automatically and shows them next to Claude.
 
+Gave API keys to other people? The dashboard can also show [what each key spends this week](#api-keys-usage-per-person), with an optional weekly budget per person.
+
 For the bigger picture, open the live dashboard in a second terminal.
 
-Everything stays on your machine. Ouroburn only reads what Claude Code already passes to its status line, so no network, no tokens, no setup beyond one command.
+Everything stays on your machine. The status line only reads what Claude Code already passes to it, so no network, no tokens, no setup beyond one command. The only part that calls Anthropic's API is the optional API-keys panel, and only once you give it an Admin key.
 
 ---
 
@@ -196,6 +198,7 @@ Run it in a second terminal or a split pane:
 - **BURN.** 5‑hour usage in 10‑minute buckets.
 - **HEATMAP.** When during the week you actually spend your quota, by day × hour.
 - **OTHER AGENTS.** The rest of your CLIs at a glance.
+- **API KEYS.** With an Admin key set: each key's spend this week, its share and its budget. See [API keys: usage per person](#api-keys-usage-per-person).
 
 <img src="assets/dashboard-codex.svg" alt="dashboard focused on Codex">
 
