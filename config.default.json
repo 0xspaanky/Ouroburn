@@ -1,6 +1,9 @@
 {
   "layout": "rows",
+  "bar_style": "elapsed",
   "bar_width": 18,
+  "compact_extras": [],
+  "plan": "auto",
   "show_context": true,
   "show_cost": true,
   "show_spark": true,

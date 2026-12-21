@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="732" height="140" viewBox="0 0 732 140">
+<rect width="732" height="140" rx="10" fill="#0d1117"/>
+<path d="M0 10a10 10 0 0 1 10-10h712a10 10 0 0 1 10 10v20H0z" fill="#161b22"/>
+<circle cx="18" cy="15" r="5.5" fill="#ff5f57"/><circle cx="36" cy="15" r="5.5" fill="#febc2e"/><circle cx="54" cy="15" r="5.5" fill="#28c840"/>
+<text x="366.0" y="19.5" fill="#8b949e" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" text-anchor="middle">layout: rows (default)</text>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace" font-size="14.2">
+<text x="18.0" y="58.2" fill="#f43f5e" font-weight="bold">●</text>
+<text x="35.2 43.8 52.4 61.0 69.6 78.2 86.8 95.4" y="58.2" fill="#a78bfa" font-weight="bold">OUROBURN</text>
+<text x="121.2 129.8 138.4 147.0" y="58.2" fill="#f1f5f9" font-weight="bold">Opus</text>
+<text x="164.2 172.8 181.4" y="58.2" fill="#f1f5f9" font-weight="bold">5.5</text>
+<text x="198.6 207.2 215.8" y="58.2" fill="#646c7c">Max</text>
+<text x="241.6 250.2 258.8" y="58.2" fill="#646c7c">ctx</text>
+<rect x="277.0" y="49.0" width="6.6" height="8.0" fill="#4ade80" rx="1.5"/>
+<rect x="285.6" y="49.0" width="6.6" height="8.0" fill="#4ade80" rx="1.5"/>
+<rect x="294.2" y="49.0" width="6.6" height="8.0" fill="#4ade80" rx="1.5"/>
+<rect x="303.3" y="49.5" width="5.6" height="7" rx="1.5" fill="none" stroke="#343944" stroke-width="1"/>
+<rect x="311.9" y="49.5" width="5.6" height="7" rx="1.5" fill="none" stroke="#343944" stroke-width="1"/>
+<rect x="320.5" y="49.5" width="5.6" height="7" rx="1.5" fill="none" stroke="#343944" stroke-width="1"/>
+<rect x="329.1" y="49.5" width="5.6" height="7" rx="1.5" fill="none" stroke="#343944" stroke-width="1"/>
+<rect x="337.7" y="49.5" width="5.6" height="7" rx="1.5" fill="none" stroke="#343944" stroke-width="1"/>
+<text x="353.4 362.0 370.6" y="58.2" fill="#4ade80">37%</text>
+<text x="396.4 405.0 413.6 422.2 430.8" y="58.2" fill="#a0a8b8">$4.18</text>
+<text x="61.0 69.6" y="78.2" fill="#a0a8b8" font-weight="bold">5h</text>
+<rect x="86.8" y="71.2" width="8.9" height="3.5" fill="#2acfef"/>
+<rect x="95.4" y="71.2" width="8.9" height="3.5" fill="#3bc6f0"/>
+<rect x="104.0" y="71.2" width="8.9" height="3.5" fill="#4bbdf2"/>
+<rect x="112.6" y="71.2" width="8.9" height="3.5" fill="#5bb4f3"/>
+<rect x="121.2" y="71.2" width="8.9" height="3.5" fill="#6cabf5"/>
+<rect x="129.8" y="71.2" width="8.9" height="3.5" fill="#7ca2f6"/>
+<rect x="138.4" y="71.2" width="8.9" height="3.5" fill="#8d99f8"/>
+<rect x="147.0" y="71.2" width="8.9" height="3.5" fill="#9d90f9"/>
+<rect x="155.6" y="71.2" width="8.9" height="3.5" fill="#ad89f5"/>
+<rect x="164.2" y="71.2" width="4.3" height="3.5" fill="#bb85e8"/>
+<rect x="172.8" y="71.2" width="8.9" height="3.5" fill="#4e4678"/>
+<rect x="181.4" y="72.5" width="8.9" height="1.0" fill="#343944"/>
+<rect x="190.0" y="72.5" width="8.9" height="1.0" fill="#343944"/>
+<rect x="198.6" y="72.5" width="8.9" height="1.0" fill="#343944"/>
+<rect x="207.2" y="72.5" width="8.9" height="1.0" fill="#343944"/>
+<rect x="215.8" y="72.5" width="8.9" height="1.0" fill="#343944"/>
+<rect x="224.4" y="72.5" width="8.9" height="1.0" fill="#343944"/>
+<rect x="233.0" y="72.5" width="8.9" height="1.0" fill="#343944"/>
+<text x="258.8 267.4 276.0" y="78.2" fill="#4ade80" font-weight="bold">53%</text>
+<text x="301.8" y="78.2" fill="#646c7c">↺</text>
+<text x="319.0 327.6 336.2 344.8 353.4" y="78.2" fill="#646c7c">1h53m</text>
+<rect x="379.6" y="64.0" width="7.8" height="20.0" fill="#f43f5e"/>
+<rect x="388.2" y="64.0" width="7.8" height="20.0" fill="#f44c74"/>
+<rect x="396.8" y="81.5" width="7.8" height="2.5" fill="#2cceef"/>
+<rect x="405.4" y="81.5" width="7.8" height="2.5" fill="#44c0f1"/>
+<rect x="414.0" y="71.5" width="7.8" height="12.5" fill="#ce7ed8"/>
+<rect x="422.6" y="81.5" width="7.8" height="2.5" fill="#2ccdef"/>
+<rect x="431.2" y="69.0" width="7.8" height="15.0" fill="#f173b9"/>
+<rect x="439.8" y="81.5" width="7.8" height="2.5" fill="#37c8f0"/>
+<rect x="448.4" y="81.5" width="7.8" height="2.5" fill="#3bc5f0"/>
+<rect x="457.0" y="79.0" width="7.8" height="5.0" fill="#64aff4"/>
+<rect x="465.6" y="81.5" width="7.8" height="2.5" fill="#32cbef"/>
+<rect x="474.2" y="79.0" width="7.8" height="5.0" fill="#59b5f3"/>
+<text x="499.6 508.2 516.8 525.4 534.0 542.6" y="78.2" fill="#a0a8b8">4.3%/h</text>
+<text x="568.4 577.0 585.6" y="78.2" fill="#22d3ee">-9%</text>
+<text x="602.8 611.4 620.0 628.6 637.2" y="78.2" fill="#22d3ee">under</text>
+<text x="663.0 671.6 680.2 688.8" y="78.2" fill="#4ade80">→71%</text>
+<text x="706.0" y="78.2" fill="#4ade80">✓</text>
+<text x="61.0 69.6" y="98.2" fill="#a0a8b8" font-weight="bold">7d</text>
+<rect x="86.8" y="91.2" width="8.9" height="3.5" fill="#2acfef"/>
+<rect x="95.4" y="91.2" width="8.9" height="3.5" fill="#3bc6f0"/>
+<rect x="104.0" y="91.2" width="8.9" height="3.5" fill="#4bbdf2"/>
+<rect x="112.6" y="91.2" width="8.9" height="3.5" fill="#5bb4f3"/>
+<rect x="121.2" y="91.2" width="8.9" height="3.5" fill="#6cabf5"/>
+<rect x="129.8" y="91.2" width="8.9" height="3.5" fill="#7ca2f6"/>
+<rect x="138.4" y="91.2" width="8.9" height="3.5" fill="#8d99f8"/>
+<rect x="147.0" y="91.2" width="8.9" height="3.5" fill="#9d90f9"/>
+<rect x="155.6" y="91.2" width="8.9" height="3.5" fill="#ad89f5"/>
+<rect x="164.2" y="91.2" width="8.9" height="3.5" fill="#bb85e8"/>
+<rect x="172.8" y="91.2" width="8.9" height="3.5" fill="#c980dc"/>
+<rect x="181.4" y="91.2" width="8.9" height="3.5" fill="#f43f5e"/>
+<rect x="190.0" y="91.2" width="8.9" height="3.5" fill="#f43f5e"/>
+<rect x="198.6" y="91.2" width="8.9" height="3.5" fill="#f43f5e"/>
+<rect x="207.2" y="91.2" width="8.9" height="3.5" fill="#f43f5e"/>
+<rect x="215.8" y="91.2" width="4.3" height="3.5" fill="#f43f5e"/>
+<rect x="224.4" y="92.5" width="8.9" height="1.0" fill="#343944"/>
+<rect x="233.0" y="92.5" width="8.9" height="1.0" fill="#343944"/>
+<text x="258.8 267.4 276.0" y="98.2" fill="#f43f5e" font-weight="bold">84%</text>
+<text x="301.8" y="98.2" fill="#646c7c">↺</text>
+<text x="319.0 327.6" y="98.2" fill="#646c7c">2d</text>
+<text x="344.8 353.4 362.0" y="98.2" fill="#646c7c">14h</text>
+<rect x="405.4" y="86.5" width="7.8" height="17.5" fill="#f45b8f"/>
+<text x="387.8 396.4" y="98.2" fill="#343944">··</text>
+<rect x="414.0" y="86.5" width="7.8" height="17.5" fill="#f465a0"/>
+<rect x="422.6" y="86.5" width="7.8" height="17.5" fill="#f466a1"/>
+<rect x="431.2" y="84.0" width="7.8" height="20.0" fill="#f43f5e"/>
+<rect x="439.8" y="96.5" width="7.8" height="7.5" fill="#80a0f6"/>
+<text x="465.2 473.8 482.4 491.0" y="98.2" fill="#f43f5e">+21%</text>
+<text x="508.2 516.8 525.4 534.0 542.6" y="98.2" fill="#f43f5e">ahead</text>
+<text x="568.4" y="98.2" fill="#f43f5e" font-weight="bold">▲</text>
+<text x="585.6 594.2 602.8" y="98.2" fill="#f43f5e" font-weight="bold">dry</text>
+<text x="620.0 628.6 637.2" y="98.2" fill="#f43f5e" font-weight="bold">Tue</text>
+<text x="654.4 663.0 671.6 680.2 688.8" y="98.2" fill="#f43f5e" font-weight="bold">03:20</text>
+<text x="18.0 26.6 35.2 43.8 52.4 61.0 69.6" y="118.2" fill="#a0a8b8" font-weight="bold">7d·opus</text>
+<rect x="86.8" y="111.2" width="8.9" height="3.5" fill="#2acfef"/>
+<rect x="95.4" y="111.2" width="8.9" height="3.5" fill="#3bc6f0"/>
+<rect x="104.0" y="111.2" width="8.9" height="3.5" fill="#4bbdf2"/>
+<rect x="112.6" y="111.2" width="8.9" height="3.5" fill="#5bb4f3"/>
+<rect x="121.2" y="111.2" width="8.9" height="3.5" fill="#6cabf5"/>
+<rect x="129.8" y="111.2" width="8.9" height="3.5" fill="#7ca2f6"/>
+<rect x="138.4" y="111.2" width="8.9" height="3.5" fill="#8d99f8"/>
+<rect x="147.0" y="111.2" width="8.9" height="3.5" fill="#9d90f9"/>
+<rect x="155.6" y="111.2" width="8.9" height="3.5" fill="#ad89f5"/>
+<rect x="164.2" y="111.2" width="4.3" height="3.5" fill="#bb85e8"/>
+<rect x="172.8" y="111.2" width="8.9" height="3.5" fill="#4e4678"/>
+<rect x="181.4" y="112.5" width="8.9" height="1.0" fill="#343944"/>
+<rect x="190.0" y="112.5" width="8.9" height="1.0" fill="#343944"/>
+<rect x="198.6" y="112.5" width="8.9" height="1.0" fill="#343944"/>
+<rect x="207.2" y="112.5" width="8.9" height="1.0" fill="#343944"/>
+<rect x="215.8" y="112.5" width="8.9" height="1.0" fill="#343944"/>
+<rect x="224.4" y="112.5" width="8.9" height="1.0" fill="#343944"/>
+<rect x="233.0" y="112.5" width="8.9" height="1.0" fill="#343944"/>
+<text x="258.8 267.4 276.0" y="118.2" fill="#4ade80" font-weight="bold">52%</text>
+<text x="301.8" y="118.2" fill="#646c7c">↺</text>
+<text x="319.0 327.6" y="118.2" fill="#646c7c">2d</text>
+<text x="344.8 353.4 362.0" y="118.2" fill="#646c7c">14h</text>
+<text x="387.8 396.4 405.0 413.6" y="118.2" fill="#22d3ee">-11%</text>
+<text x="430.8 439.4 448.0 456.6 465.2" y="118.2" fill="#22d3ee">under</text>
+<text x="491.0 499.6 508.2 516.8" y="118.2" fill="#4ade80">→92%</text>
+<text x="534.0" y="118.2" fill="#4ade80">✓</text>
+</g></svg>

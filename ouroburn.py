@@ -4,13 +4,16 @@ OUROBURN - the quota that eats its own tail. Live Claude Code consumption HUD.
 
   * statusline  : Claude Code pipes its status JSON on stdin; we render a
                   multi-window quota HUD (5-hour + weekly + per-model weekly)
-                  with pace markers, burn rate and projections.
+                  with pace, burn rate, projections and run-dry warnings.
   * watch       : full-screen live dashboard (twin ouroboros snakes, burn chart,
                   weekly heatmap) fed by the samples the statusline records.
   * install     : point ~/.claude/settings.json at this script (backs up and
                   remembers your previous statusLine).
   * uninstall   : restore the previous statusLine.
   * demo        : render with synthetic data (never touches your real state).
+                  flags: --compact --hot --weekly-only --watch --dashboard
+                         --set key=value
+  * config      : print the active config (~/.ouroburn/config.json).
   * doctor      : show what OUROBURN sees.
 
 Zero dependencies. Python 3.8+.
@@ -25,7 +28,7 @@ import sys
 import time
 from datetime import datetime
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 # --------------------------------------------------------------------------
 # paths & config
@@ -41,7 +44,10 @@ def p(*parts: str) -> str:
 
 DEFAULT_CONFIG = {
     "layout": "rows",          # rows | compact
+    "bar_style": "elapsed",    # elapsed | marker | plain
     "bar_width": 18,
+    "compact_extras": [],      # any of: pace, burn, projection
+    "plan": "auto",            # auto, or a label to show instead (e.g. "Max")
     "show_context": True,
     "show_cost": True,
     "show_spark": True,
@@ -69,7 +75,10 @@ def load_config() -> dict:
 # --------------------------------------------------------------------------
 
 class Paint:
-    def __init__(self, mode: str):
+    def __init__(self, mode):
+        mode = str(mode).lower()            # "256" and 256 both work
+        if mode not in ("truecolor", "256", "none"):
+            mode = "auto"
         if mode == "auto":
             if os.environ.get("NO_COLOR"):
                 mode = "none"
@@ -227,22 +236,23 @@ def extract_windows(data: dict) -> dict:
     for key, w in rl.items():
         if not isinstance(w, dict):
             continue
-        used = w.get("used_percentage")
-        if used is None:
-            used = w.get("utilization")
-        if used is None:
-            continue
         try:
-            used = float(used)
+            if w.get("used_percentage") is not None:
+                used = float(w["used_percentage"])
+            elif w.get("utilization") is not None:   # 0..1 fraction in some payloads
+                used = float(w["utilization"])
+                used = used * 100 if used <= 1.0 else used
+            else:
+                continue
         except (TypeError, ValueError):
             continue
-        if 0 < used <= 1.0 and isinstance(w.get("utilization"), float) and w.get("used_percentage") is None:
-            used *= 100
         out[key] = (used, parse_ts(w.get("resets_at")))
     return out
 
 
-def detect_plan(data: dict) -> str:
+def detect_plan(data: dict, override: str = "auto") -> str:
+    if override and override != "auto":
+        return override
     try:
         with open(os.path.join(os.path.expanduser("~"), ".claude.json"), encoding="utf-8") as f:
             acct = json.load(f).get("oauthAccount") or {}
@@ -386,11 +396,11 @@ class Win:
 
         # when do we hit 100% at the recent burn?
         self.dry_in = None
-        if self.burn and self.burn > 0.01 and used < 100:
+        if self.burn and self.burn > 0.01 and used < LIMIT:
             self.dry_in = (100 - used) / self.burn * 3600
         self.dries_before_reset = (self.dry_in is not None and self.left is not None and self.dry_in < self.left)
 
-        if used >= 100:
+        if used >= LIMIT:
             self.state = "critical"
         elif self.dries_before_reset and (self.projected or 0) >= 100:
             self.state = "critical"
@@ -410,6 +420,8 @@ class Win:
         return STATE_COLOR[self.state]
 
 
+LIMIT = 99.5  # anything that displays as 100% counts as capped
+
 STATE_RANK = {"idle": 0, "cool": 1, "steady": 2, "hot": 3, "critical": 4}
 
 
@@ -422,16 +434,37 @@ def order_keys(keys):
 # statusline rendering
 # --------------------------------------------------------------------------
 
-def bar(w: Win, width: int, paint: Paint) -> str:
-    """Usage bar measured against time.
+BAR_STYLE = "elapsed"
+CONFIG_PLAN = "auto"
 
-    gradient ━  quota used, within what the elapsed time allows
-    red ━       quota used beyond where time is (overspend)
-    violet ━    time passed without using quota (unused room)
-    faint ─     time still ahead
+
+def set_bar_style(style: str):
+    global BAR_STYLE
+    BAR_STYLE = style if style in ("elapsed", "marker", "plain") else "elapsed"
+
+
+def bar(w: Win, width: int, paint: Paint) -> str:
+    """Usage bar measured against time. Three styles (config "bar_style"):
+
+    elapsed  gradient ━ = used, red ━ = used beyond where time is (overspend),
+             violet ━ = time passed without using quota, faint ─ = time ahead
+    marker   gradient ━ = used, white ┃ = where even pacing would be now
+    plain    gradient ━ = used, nothing else
     """
     filled = w.used / 100 * width
     now_at = round(w.pace_target / 100 * width) if w.pace_target is not None else None
+    if BAR_STYLE != "elapsed":
+        tick = min(width - 1, int(w.pace_target / 100 * width)) \
+            if (BAR_STYLE == "marker" and w.pace_target is not None) else None
+        cells = []
+        for i in range(width):
+            if i == tick:
+                cells.append(paint.c("┃", WHITE, bold=True))
+            elif i < filled:
+                cells.append(paint.c("━" if i < int(filled) else "╸", grad((i + 0.5) / width)))
+            else:
+                cells.append(paint.c("─", FAINT))
+        return "".join(cells)
     cells = []
     for i in range(width):
         if i < filled:
@@ -454,7 +487,7 @@ def orb(state: str, paint: Paint, now: float) -> str:
 
 
 def verdict(w: Win, paint: Paint) -> str:
-    if w.used >= 100:
+    if w.used >= LIMIT:
         return paint.c(f"■ limit · back {fmt_when(w.resets_at)}" if w.resets_at else "■ limit", RED, bold=True)
     if w.dries_before_reset and w.dry_in is not None and (w.projected or 0) >= 100:
         when = fmt_dur(w.dry_in) if w.dry_in < 6 * 3600 else fmt_when(time.time() + w.dry_in)
@@ -484,8 +517,9 @@ def render_statusline(data: dict, history: list, cfg: dict, paint: Paint, now: f
 
     worst = max((w.state for w in wins), key=lambda s: STATE_RANK[s], default="idle")
     model = (data.get("model") or {}).get("display_name") or (data.get("model") or {}).get("id") or "Claude"
-    plan = detect_plan(data)
+    plan = detect_plan(data, cfg.get("plan", "auto"))
     width = int(cfg.get("bar_width", 18))
+    set_bar_style(cfg.get("bar_style", "elapsed"))
 
     ctx = (data.get("context_window") or {}).get("used_percentage")
     cost = (data.get("cost") or {}).get("total_cost_usd")
@@ -512,9 +546,19 @@ def render_statusline(data: dict, history: list, cfg: dict, paint: Paint, now: f
         for w in wins[:2]:
             seg = [paint.c(w.label, SOFT) + " " + bar(w, max(6, width // 2), paint) + " "
                    + paint.c(fmt_pct(w.used), w.color, bold=True)]
-            # no pace, burn rate or projection here; only speak up when running out
-            if w.used >= 100 or w.dries_before_reset and (w.projected or 0) >= 100:
+            extras = cfg.get("compact_extras") or []
+            if "pace" in extras and pace_txt(w, paint):
+                seg.append(pace_txt(w, paint))
+            if "burn" in extras and w.burn is not None:
+                # weekly burn reads better per day than per hour
+                seg.append(paint.c(f"{w.burn:.1f}%/h" if w.length <= 5 * 3600
+                                   else f"{w.burn * 24:.1f}%/d", SOFT))
+            if "projection" in extras:
                 seg.append(verdict(w, paint))
+            elif w.used >= LIMIT:
+                seg.append(paint.c("■ limit", RED, bold=True))   # reset time is in the next cell
+            elif w.dries_before_reset and (w.projected or 0) >= 100:
+                seg.append(verdict(w, paint))   # always warn when running out
             parts.append(" ".join(seg))
             if w.left is not None:
                 parts.append(paint.c("↺ " + fmt_dur(w.left), DIM))  # reset countdown, own cell
@@ -676,7 +720,7 @@ def stats_block(w: Win, paint: Paint, width: int):
     if w.burn is not None:
         unit = f"{w.burn:.1f}%/h" if w.length <= 5 * 3600 else f"{w.burn:.2f}%/h · {w.burn * 24:.0f}%/day"
         kv("burn now", paint.c(unit, SOFT))
-    if w.left and w.used < 100:
+    if w.left and w.used < LIMIT:
         budget = (100 - w.used) / (w.left / 3600)
         kv("budget", paint.c(f"{budget:.2f}%/h to land at 100%", SOFT))
     kv("verdict", verdict(w, paint))
@@ -688,7 +732,7 @@ def render_dashboard(data: dict, history: list, paint: Paint, now: float, data_a
     windows = extract_windows(data)
     wins = {k: Win(k, *windows[k], history, now) for k in order_keys(windows)}
     model = (data.get("model") or {}).get("display_name") or "—"
-    plan = detect_plan(data) if data else "—"
+    plan = detect_plan(data, CONFIG_PLAN) if data else "—"
     worst = max((w.state for w in wins.values()), key=lambda s: STATE_RANK[s], default="idle")
 
     out = []
@@ -797,9 +841,12 @@ def load_last():
         return {}, None
 
 
-def watch(interval: float = 1.0):
-    cfg = load_config()
+def watch(interval: float = 1.0, cfg: dict | None = None):
+    global CONFIG_PLAN
+    cfg = cfg or load_config()
     paint = Paint(cfg.get("color", "auto"))
+    set_bar_style(cfg.get("bar_style", "elapsed"))
+    CONFIG_PLAN = cfg.get("plan", "auto")
     out = sys.stdout
     restore = None
     try:
@@ -964,12 +1011,28 @@ def demo_payload(now: float, scenario: str):
 
 
 def demo(args):
+    """Synthetic data; ignores your config and account so output is the same for everyone.
+    Flags: --hot  --weekly-only  --compact  --watch  --dashboard  --set key=value (repeatable)."""
+    global CONFIG_PLAN
     now = time.time()
     scenario = "hot" if "--hot" in args else "normal"
     data, hist = demo_payload(now, scenario)
-    cfg = load_config()
+    if "--weekly-only" in args:
+        data["rate_limits"] = {"seven_day": data["rate_limits"]["seven_day"]}
+        for r in hist:
+            r["w"] = {"seven_day": r["w"]["seven_day"]}
+    cfg = dict(DEFAULT_CONFIG, plan="Max")
     if "--compact" in args:
         cfg["layout"] = "compact"
+    for i, a in enumerate(args):
+        if a == "--set" and i + 1 < len(args) and "=" in args[i + 1]:
+            k, v = args[i + 1].split("=", 1)
+            try:
+                cfg[k] = json.loads(v)
+            except ValueError:
+                cfg[k] = v
+    CONFIG_PLAN = cfg["plan"]
+    set_bar_style(cfg.get("bar_style", "elapsed"))
     paint = Paint(cfg.get("color", "auto"))
     if "--watch" in args:
         import tempfile
@@ -980,13 +1043,19 @@ def demo(args):
         with open(p("history.jsonl"), "w", encoding="utf-8") as f:
             for r in hist:
                 f.write(json.dumps(r) + "\n")
-        watch()
+        watch(cfg=cfg)
         shutil.rmtree(d, ignore_errors=True)
         return
     if "--dashboard" in args:  # one static frame
         print(render_dashboard(data, hist, paint, now, 5))
         return
     print(render_statusline(data, hist, cfg, paint, now))
+
+
+def show_config():
+    cfg = load_config()
+    print(f"# {p('config.json')}")
+    print(json.dumps(cfg, indent=2))
 
 
 def doctor():
@@ -1054,6 +1123,8 @@ def main(argv):
             return uninstall()
         if cmd == "demo":
             return demo(rest)
+        if cmd == "config":
+            return show_config()
         if cmd == "doctor":
             return doctor()
         if cmd in ("-v", "--version", "version"):
