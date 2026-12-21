@@ -106,7 +106,7 @@ python3 ouroburn.py doctor            # what OUROBURN currently sees
 
 | Key | Default | |
 |---|---|---|
-| `layout` | `rows` | `rows` (header + one row per window, full detail) or `compact` (one line: bar, %, reset, pace; warns only when you're about to run dry) |
+| `layout` | `rows` | `rows` (header + one row per window, full detail) or `compact` (one line: bar, %, reset countdown in its own cell; warns only when you're about to run dry) |
 | `bar_width` | `18` | |
 | `show_context` / `show_cost` / `show_spark` | `true` | |
 | `show_model_windows` | `true` | show `7d·opus` / `7d·sonnet` rows when Claude reports them |

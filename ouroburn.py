@@ -512,15 +512,12 @@ def render_statusline(data: dict, history: list, cfg: dict, paint: Paint, now: f
         for w in wins[:2]:
             seg = [paint.c(w.label, SOFT) + " " + bar(w, max(6, width // 2), paint) + " "
                    + paint.c(fmt_pct(w.used), w.color, bold=True)]
-            if w.left is not None:
-                seg.append(paint.c(fmt_dur(w.left), DIM))
-            pt = pace_txt(w, paint)
-            if pt:
-                seg.append(pt)
-            # no burn rate or projection here; only speak up when running out
+            # no pace, burn rate or projection here; only speak up when running out
             if w.used >= 100 or w.dries_before_reset and (w.projected or 0) >= 100:
                 seg.append(verdict(w, paint))
             parts.append(" ".join(seg))
+            if w.left is not None:
+                parts.append(paint.c(fmt_dur(w.left), DIM))  # reset countdown, own cell
         if ctx_txt():
             parts.append(ctx_txt())
         return paint.c(" │ ", FAINT).join(parts)
