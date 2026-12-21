@@ -35,7 +35,7 @@ import sys
 import time
 from datetime import datetime, timedelta, timezone
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 # --------------------------------------------------------------------------
 # paths & config
