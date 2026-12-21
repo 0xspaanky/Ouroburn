@@ -1,0 +1,11 @@
+{
+  "layout": "rows",
+  "bar_width": 18,
+  "show_context": true,
+  "show_cost": true,
+  "show_spark": true,
+  "show_model_windows": true,
+  "sample_every_s": 60,
+  "history_days": 15,
+  "color": "auto"
+}
