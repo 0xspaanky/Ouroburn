@@ -2,9 +2,7 @@
 
 # ◉ OUROBURN
 
-**The quota that eats its own tail.**
-
-A live, weekly‑aware usage meter for Claude Code. It shows how much quota you have used, whether you are spending faster than the week allows, and when you would run dry.
+**Your Claude Code quota, live in the status line.**
 
 ![python](https://img.shields.io/badge/python-3.8%2B-a78bfa?style=flat-square)
 ![dependencies](https://img.shields.io/badge/dependencies-none-22d3ee?style=flat-square)
@@ -17,18 +15,19 @@ A live, weekly‑aware usage meter for Claude Code. It shows how much quota you 
 
 ---
 
-## Why
+## What it does
 
-Claude subscriptions are metered by a **weekly** quota, sometimes alongside a 5‑hour one. A meter that only shows the 5‑hour window tells you nothing about the limit that actually locks you out mid‑week.
+You work, and Ouroburn keeps an eye on your quota. It sits in Claude Code's status line and answers the questions you'd otherwise keep guessing at:
 
-Ouroburn reads every window Claude Code reports: `five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet` and any new one that appears. It records each reading locally, so beyond *how much* you have used, it also shows:
+- **How much have I used?** Weekly, 5‑hour and per‑model: whatever windows your account reports.
+- **Am I going too fast?** The bar shows your usage against how much of the week has passed.
+- **How fast am I spending right now?** A live burn rate.
+- **Where will I end up?** A projection for the moment the window resets.
+- **Will I run out?** If you're on track to hit 100 % before the reset, it tells you when.
 
-- **pace:** whether you are spending faster or slower than the time that has passed,
-- **burn rate:** how fast you are consuming right now,
-- **projection:** where you will land when the window resets,
-- **dry time:** the moment you would hit 100 % at the current speed, if that comes before the reset.
+For the bigger picture, open the live dashboard in a second terminal.
 
-No network calls, no tokens, no credentials. It only reads what Claude Code already hands to its status line.
+Everything stays on your machine. Ouroburn only reads what Claude Code already passes to its status line, so no network, no tokens, no setup beyond one command.
 
 ---
 
