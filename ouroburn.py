@@ -517,7 +517,7 @@ def render_statusline(data: dict, history: list, cfg: dict, paint: Paint, now: f
                 seg.append(verdict(w, paint))
             parts.append(" ".join(seg))
             if w.left is not None:
-                parts.append(paint.c(fmt_dur(w.left), DIM))  # reset countdown, own cell
+                parts.append(paint.c("↺ " + fmt_dur(w.left), DIM))  # reset countdown, own cell
         if ctx_txt():
             parts.append(ctx_txt())
         return paint.c(" │ ", FAINT).join(parts)
