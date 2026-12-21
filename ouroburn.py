@@ -380,8 +380,8 @@ def bucket(dl, start: float, step: float, n: int):
 # --------------------------------------------------------------------------
 # other CLIs: OpenAI Codex and Google Gemini
 # --------------------------------------------------------------------------
-# Neither CLI can run a custom status-line command, so Ouroburn reads the
-# session logs they already write. Nothing is installed into them.
+# Ouroburn reads the session logs these CLIs already write, so nothing is
+# installed into them. (Recent Codex also has MCP status-line providers.)
 
 def codex_home() -> str:
     return os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
@@ -410,21 +410,31 @@ def _tail_lines(path: str, max_bytes: int = 512 * 1024):
 
 
 def _codex_files(now: float):
-    """Rollout files of the last ~9 days, newest first (sessions/YYYY/MM/DD/*.jsonl)."""
+    """Recent rollout files, newest first. Codex has used sessions/YYYY/MM/DD/rollout-*.jsonl;
+    newer versions reorganise storage, so search any depth and skip folders idle for 9+ days."""
     base = os.path.join(codex_home(), "sessions")
     if not os.path.isdir(base):
         return []
-    found = set()
-    for back in range(-1, 9):
-        d = datetime.fromtimestamp(now - back * 86400)
-        day = os.path.join(base, d.strftime("%Y"), d.strftime("%m"), d.strftime("%d"))
-        try:
-            for name in os.listdir(day):
-                if name.endswith(".jsonl"):
-                    full = os.path.join(day, name)
-                    found.add((os.path.getmtime(full), full))
-        except OSError:
-            pass
+    cutoff = now - 9 * 86400
+    found = []
+    for root, dirs, files in os.walk(base):
+        keep = []
+        for d in dirs:
+            try:
+                if os.path.getmtime(os.path.join(root, d)) >= cutoff:
+                    keep.append(d)
+            except OSError:
+                pass
+        dirs[:] = keep
+        for name in files:
+            if name.endswith(".jsonl"):
+                full = os.path.join(root, name)
+                try:
+                    mt = os.path.getmtime(full)
+                except OSError:
+                    continue
+                if mt >= cutoff:
+                    found.append((mt, full))
     return [f for _, f in sorted(found, reverse=True)]
 
 
@@ -512,20 +522,24 @@ def _gemini_files(now: float, max_age: float):
         projects = os.listdir(base)
     except OSError:
         return []
-    for proj in projects:
-        chats = os.path.join(base, proj, "chats")
+    def scan(folder, depth):
         try:
-            names = os.listdir(chats)
+            names = os.listdir(folder)
         except OSError:
-            continue
+            return
         for n in names:
+            full = os.path.join(folder, n)
             if n.endswith((".json", ".jsonl")):
-                full = os.path.join(chats, n)
                 try:
                     if os.path.getmtime(full) >= now - max_age:
                         out.append(full)
                 except OSError:
                     pass
+            elif depth and os.path.isdir(full):
+                scan(full, depth - 1)     # subagents: chats/<parent-session>/<id>.jsonl
+
+    for proj in projects:
+        scan(os.path.join(base, proj, "chats"), 1)
     return out
 
 
@@ -545,15 +559,32 @@ def _gemini_records(path: str):
                 docs.append(json.loads(line))
             except ValueError:
                 pass
-    recs = []
+    # Gemini CLI writes JSONL patches: a message is re-written by id as it
+    # updates (tokens arrive last), and {"$set": {"messages": [...]}} replaces
+    # the lot. Keep the latest version of each id so nothing counts twice.
+    by_id, loose = {}, []
+
+    def take(m):
+        if not isinstance(m, dict):
+            return
+        if m.get("id") is not None:
+            by_id[str(m["id"])] = {**by_id.get(str(m["id"]), {}), **m}
+        else:
+            loose.append(m)
+
     for d in docs:
-        if isinstance(d, dict) and isinstance(d.get("messages"), list):
-            recs.extend(m for m in d["messages"] if isinstance(m, dict))
+        if isinstance(d, dict) and isinstance((d.get("$set") or {}).get("messages"), list):
+            for m in d["$set"]["messages"]:
+                take(m)
+        elif isinstance(d, dict) and isinstance(d.get("messages"), list):
+            for m in d["messages"]:
+                take(m)
         elif isinstance(d, list):
-            recs.extend(m for m in d if isinstance(m, dict))
-        elif isinstance(d, dict):
-            recs.append(d)
-    return recs
+            for m in d:
+                take(m)
+        elif isinstance(d, dict) and "$rewindTo" not in d:
+            take(d)
+    return list(by_id.values()) + loose
 
 
 def gemini_snapshot(now: float, cfg: dict):
@@ -567,7 +598,7 @@ def gemini_snapshot(now: float, cfg: dict):
         mt = os.path.getmtime(path)
         for r in _gemini_records(path):
             t = r.get("tokens")
-            if not isinstance(t, dict):
+            if not isinstance(t, dict) or r.get("type") not in (None, "gemini"):
                 continue
             ts = parse_ts(r.get("timestamp")) or mt
             if ts >= day0:

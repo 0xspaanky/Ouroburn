@@ -136,7 +136,7 @@ If you also use **OpenAI Codex CLI** or **Google Gemini CLI**, Ouroburn finds th
 
 <img src="assets/agents.svg" alt="Claude Code, Codex and Gemini together">
 
-Neither CLI can run a custom status line, so Ouroburn doesn't install anything into them. It reads the session logs they already write:
+Ouroburn doesn't install anything into them. It reads the session logs they already write:
 
 | CLI | Where Ouroburn looks | What you get |
 |---|---|---|
